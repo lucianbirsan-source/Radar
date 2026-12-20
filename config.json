@@ -1,9 +1,1 @@
-{
-  "bvb": ["TLV", "SNP", "H2O", "SNG", "BRD"],
-  "sua": ["AAPL", "MSFT", "NVDA"],
-  "crypto": [],
-  "crypto_top5": true,
-  "timeframes": ["1H", "4H", "1D", "1M"],
-  "email_on": ["buy", "sell"],
-  "fundamentals": true
-}
+{"bvb": ["TLV", "SNP", "H2O", "SNG", "BRD"], "sua": ["AAPL", "MSFT", "NVDA", "GOOGL", "CEG", "AGLT", "CLS", "FTNT", "MU", "VRT", "SPCX", "ANT"], "crypto": [], "crypto_top5": true, "timeframes": ["1H", "4H", "1D", "1M"], "email_on": ["buy", "sell"], "fundamentals": true}
