@@ -95,6 +95,19 @@ def ysym(mk, tk):
     return tk.replace(".", "-")
 
 
+def clean_jumps(df, k=4.0):
+    """Taie istoricul dinaintea ultimului salt absurd de preț (ex. denominarea leului
+    din 2005 sau un split neajustat), ca EMA-urile lungi să nu fie stricate."""
+    if df is None or len(df) < 3:
+        return df
+    c = df["Close"].values
+    r = c[1:] / c[:-1]
+    bad = np.where((r > k) | (r < 1 / k))[0]
+    if len(bad):
+        df = df.iloc[bad[-1] + 1:]
+    return df
+
+
 def yahoo_hist(sym, period, interval):
     import yfinance as yf
     for attempt in range(3):
@@ -105,6 +118,27 @@ def yahoo_hist(sym, period, interval):
         except Exception as e:  # rețea, limitare Yahoo
             print(f"  {sym} {interval}: {e}")
         time.sleep(2 + attempt * 4)
+    return None
+
+
+def binance_hist(tk, interval, limit=1000):
+    """Lumânări de la Binance (perechea <TK>USDT), aceleași ca BINANCE:<TK>USDT din TradingView."""
+    import requests
+    for host in ("https://data-api.binance.vision", "https://api.binance.com"):
+        try:
+            r = requests.get(host + "/api/v3/klines", params=dict(symbol=tk + "USDT", interval=interval, limit=limit), timeout=20)
+            if r.status_code != 200:
+                continue
+            k = r.json()
+            if not k:
+                return None
+            df = pd.DataFrame(k, columns=list(range(len(k[0]))))
+            out = pd.DataFrame({"Open": df[1].astype(float), "High": df[2].astype(float), "Low": df[3].astype(float),
+                                "Close": df[4].astype(float), "Volume": df[5].astype(float)})
+            out.index = pd.to_datetime(df[0], unit="ms", utc=True)
+            return out
+        except Exception as e:
+            print(f"  Binance {tk} {interval} ({host}): {e}")
     return None
 
 
@@ -146,7 +180,7 @@ def coingecko_top(n=5):
 
 
 # testele înlocuiesc aceste trei funcții
-FETCH, FUND, TOP = yahoo_hist, yahoo_fund, coingecko_top
+FETCH, FUND, TOP, BINANCE = yahoo_hist, yahoo_fund, coingecko_top, binance_hist
 
 
 # ---------------------------------------------------------------- indicatori
@@ -344,9 +378,13 @@ def fundamentals(mk, tk, price):
 
 def score(d, mk, price):
     m = MK[mk]
-    growth = d.get("ni3") if d.get("ni3") is not None else d.get("epsG") if d.get("epsG") is not None else d.get("revG")
-    g1 = round(clamp(growth if growth is not None else 5, -10, 25) * 2) / 2
-    base = d["eps"] if d["fin"] or not (d["fcfps"] and d["fcfps"] > 0) else d["fcfps"]
+    gs = sorted(x for x in (d.get("ni3"), d.get("epsG"), d.get("revG")) if x is not None)
+    growth = (gs[len(gs) // 2] if len(gs) % 2 else (gs[len(gs) // 2 - 1] + gs[len(gs) // 2]) / 2) if gs else None
+    # mediana creșterilor, limitată: nimeni nu crește 20%+ pe an 5 ani la rând fără risc mare
+    g1 = round(clamp(growth if growth is not None else 5, -5, 15) * 2) / 2
+    eps, fcf = d["eps"], d["fcfps"]
+    use_fcf = not d["fin"] and fcf is not None and fcf > 0 and (eps is None or eps <= 0 or fcf >= 0.5 * eps)
+    base = fcf if use_fcf else eps
     fv = dcf(base, g1, m["r"], m["gt"])
     disc = (fv - price) / fv * 100 if fv and price else None
     peg = d["pe"] / growth if d["pe"] and d["pe"] > 0 and growth and growth > 0 else None
@@ -410,11 +448,18 @@ def score(d, mk, price):
 # ---------------------------------------------------------------- un simbol
 def scan_symbol(mk, tk, cfg, fund_cache):
     ys = ysym(mk, tk)
-    h1 = FETCH(ys, "1y", "1h")
-    d1 = FETCH(ys, "5y", "1d")
-    m1 = FETCH(ys, "max", "1mo")
     want = cfg.get("timeframes", TFS)
-    src = {"1H": h1, "4H": resample(h1, "4h"), "1D": d1, "1M": m1}
+    src, source = None, "Yahoo"
+    if mk == "cr":
+        b = {k: BINANCE(tk, iv) for k, iv in (("1H", "1h"), ("4H", "4h"), ("1D", "1d"), ("1M", "1M"))}
+        if b["1D"] is not None and b["1H"] is not None:
+            src, source = b, "Binance"
+            h1, d1 = b["1H"], b["1D"]
+    if src is None:
+        h1 = clean_jumps(FETCH(ys, "1y", "1h"))
+        d1 = clean_jumps(FETCH(ys, "5y", "1d"))
+        m1 = clean_jumps(FETCH(ys, "max", "1mo"))
+        src = {"1H": h1, "4H": resample(h1, "4h"), "1D": d1, "1M": m1}
     tf = {k: analyze_tf(src[k]) if k in want else None for k in TFS}
     if all(v is None for v in tf.values()):
         raise RuntimeError(f"Yahoo nu are date pentru {ys}")
@@ -435,7 +480,7 @@ def scan_symbol(mk, tk, cfg, fund_cache):
             raw = fundamentals(mk, tk, price)
             fund_cache[key] = dict(ts=time.time(), raw=raw)
         fund = score(raw, mk, price)
-    return dict(tf=tf, price=rnd(price, 6), chg1d=rnd(chg, 2), spark=spark, fund=fund)
+    return dict(tf=tf, price=rnd(price, 6), chg1d=rnd(chg, 2), spark=spark, fund=fund, source=source)
 
 
 def price_hits(it, price, cur):
@@ -531,7 +576,7 @@ def main():
                 log.insert(0, dict(t=stamp.isoformat(timespec="minutes"), key=key, tk=tk, mk=mk,
                                    tf=n.get("tf"), sig=n.get("sig"), text=n.get("text") or n.get("why")))
         out.append(dict(key=key, mk=mk, tk=tk, name=name, cur=cur, price=r["price"], chg1d=r["chg1d"],
-                        spark=r["spark"], tf=r["tf"], fund=r["fund"], top=bool(it.get("top")),
+                        spark=r["spark"], tf=r["tf"], fund=r["fund"], top=bool(it.get("top")), source=r["source"],
                         alerts={k: it[k] for k in ("below", "above") if k in it}, hits=[h["text"] for h in hits]))
     del log[300:]
     data = dict(generated=stamp.isoformat(timespec="minutes"), items=out, errors=errors, log=log[:150],
@@ -560,7 +605,7 @@ def main():
                 else:
                     lines.append(f"  {i['text']}")
             lines.append("")
-        lines += ["Semnalele aplică regulile tale pe lumânări Yahoo Finance. Nu sunt recomandări.", app]
+        lines += ["Semnalele aplică regulile tale pe lumânări Yahoo Finance (acțiuni) și Binance (cripto). Nu sunt recomandări.", app]
         subj = "Radar: " + ", ".join(f"{n['tk']}" for n in news[:6]) + (" și altele" if len(news) > 6 else "")
         send_mail(subj, "\n".join(lines))
     else:

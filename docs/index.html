@@ -73,11 +73,16 @@ th{color:var(--g);font-weight:700;font-size:12px}td:first-child,th:first-child{t
 .hit{color:var(--red);font-weight:700;font-size:14px;margin:8px 0 0}
 .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .empty{text-align:center;padding:30px 18px}.empty h2{font-size:22px;margin-bottom:8px}
+.bd{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:var(--g);margin-top:4px}
+.bd i{width:8px;height:8px;border-radius:50%;background:var(--g)}.bd.on{color:var(--ok)}.bd.on i{background:var(--ok);box-shadow:0 0 0 3px color-mix(in srgb,var(--ok) 25%,transparent)}
+.lv{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 10px;font-size:14px;color:var(--g)}
+.lv .btn{min-height:40px;font-size:14px}
 </style>
 <main class="wrap">
 <section id="p-sig">
 <h2 class="ph">Semnale</h2>
 <div class="tiles"><div class="tile"><b class="up" id="nb">–</b><span>Cumpărare</span></div><div class="tile"><b class="dn" id="ns">–</b><span>Vânzare</span></div><div class="tile"><b id="nn">–</b><span>Simboluri</span></div></div>
+<div class="lv" id="lv"></div>
 <div class="chips" id="flt"></div>
 <div id="list"></div>
 </section>
@@ -116,11 +121,18 @@ th{color:var(--g);font-weight:700;font-size:12px}td:first-child,th:first-child{t
 <section id="p-set" hidden>
 <h2 class="ph">Setări</h2>
 <div class="card set" id="stat"></div>
+<style>.keyrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin:10px 0 4px}.keyrow input{border:1px solid var(--line);background:var(--bg);border-radius:14px;padding:8px 14px;font-size:16px;min-height:48px;width:100%}</style>
+<div class="card set"><h3>Date live</h3>
+<p><b>Cripto:</b> live de la Binance, automat, cât timp aplicația e deschisă. În TradingView deschide <b>BINANCE:BTCUSDT</b> (sau ETHUSDT etc.) ca să vezi exact aceleași lumânări.</p>
+<p><b>Acțiuni SUA:</b> live din Twelve Data, cu cheia ta gratuită: fă-ți cont pe <a href="https://twelvedata.com" target="_blank" rel="noopener">twelvedata.com</a>, copiază cheia API din panou și lipește-o aici. Cheia rămâne doar pe acest telefon. Planul gratuit permite 800 de cereri pe zi și 8 pe minut; o acțiune costă 3 cereri.</p>
+<form class="keyrow" id="tdf"><input id="tdk" type="password" autocomplete="off" placeholder="Cheia API Twelve Data" aria-label="Cheia API Twelve Data"><button class="go">Salvează</button></form>
+<p class="small muted" id="tdst"></p>
+<p><b>BVB:</b> nu există date live gratuite. Datele vin de la robot, din Yahoo, întârziate 15–20 de minute.</p></div>
 <div class="card set"><h3>Lista de urmărire</h3><p>Simbolurile, pragurile de preț și intervalele stau în fișierul <b>config.json</b> din depozitul tău GitHub. Modifici acolo și la următoarea rulare se aplică.</p><div class="row" id="gh"></div>
 <p class="small muted">Prag de preț: în loc de <code>"BRD"</code> scrie <code>{"tk": "BRD", "below": 17.5, "above": 22}</code>.</p></div>
 <div class="card set"><h3>Regulile semnalelor</h3>
 <ul><li><b>Trend:</b> +1 dacă prețul și EMA 50 sunt peste EMA 200, −1 dacă sunt sub.</li><li><b>RSI 14:</b> +1 sub 30 (sau sub 40 în trend ascendent), −1 peste 70 (sau peste 60 în trend descendent).</li><li><b>Divergență RSI</b> confirmată de pivoți (5 bare): +1 bullish, −1 bearish.</li><li>Suma ≥ 2 înseamnă <b>cumpărare</b>, ≤ −2 înseamnă <b>vânzare</b>.</li></ul>
-<p class="small muted">Calculat din lumânări Yahoo Finance, cu aceeași formulă ca TradingView. Datele Yahoo pot fi întârziate cu 15–20 de minute, iar GitHub pornește rularea orară cu câteva minute întârziere. Pe lunar, EMA 200 cere peste 16 ani de istoric, deci acolo contează mai ales RSI și divergențele.</p></div>
+<p class="small muted">Aceeași formulă ca TradingView. Robotul rulează la 15 minute (GitHub îl poate porni cu câteva minute întârziere) și trimite emailurile; în aplicație, cripto și acțiunile SUA se recalculează live din lumânările curente, inclusiv cea încă deschisă. Pe lunar, EMA 200 cere peste 16 ani de istoric, deci acolo contează mai ales RSI și divergențele.</p></div>
 <div class="card set"><h3>Important</h3><p class="small">Nu este recomandare de investiții. Regulile nu sunt testate pe date istorice: testează-le în TradingView înainte să pui bani pe ele.</p></div>
 </section>
 </main>
@@ -139,6 +151,7 @@ nav button[aria-selected=true]{color:var(--acc)}
 <button role="tab" data-tab="set" aria-selected="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>Setări</button>
 </nav>
 
+
 <script>
 {
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
@@ -150,11 +163,86 @@ const SIG={buy:'Cumpărare',sell:'Vânzare',neutral:'Neutru'};
 const MKL={ro:'BVB',us:'SUA',cr:'Cripto'};
 const DIM=[['val','Valoare'],['fut','Viitor'],['past','Trecut'],['hea','Sănătate'],['div','Dividend']];
 const pill=s=>`<span class="pill ${s||''}">${s?SIG[s]:'–'}</span>`;
-const tv=x=>'https://www.tradingview.com/chart/?symbol='+encodeURIComponent(x.mk==='ro'?'BVB:'+x.tk:x.mk==='cr'?'CRYPTO:'+x.tk+'USD':x.tk);
-let D=null,flt='all',tab='sig',open=new Set();
-try{tab=localStorage.getItem('radar-tab')||'sig';flt=localStorage.getItem('radar-flt')||'all'}catch{}
+const tv=x=>'https://www.tradingview.com/chart/?symbol='+encodeURIComponent(x.mk==='ro'?'BVB:'+x.tk:x.mk==='cr'?'BINANCE:'+x.tk+'USDT':x.tk);
+const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+let D=null,flt=LS.get('radar-flt','all'),tab=LS.get('radar-tab','sig'),open=new Set();
+const ago=t=>{const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?`acum ${s} s`:s<3600?`acum ${Math.round(s/60)} min`:new Date(t).toLocaleTimeString('ro-RO',{hour:'2-digit',minute:'2-digit'})};
 
-function spark(a,up){a=(a||[]).filter(v=>v!=null);if(a.length<2)return'';const mn=Math.min(...a),mx=Math.max(...a),w=84,h=34;
+/* ---------- indicatori: aceleași formule ca robotul și TradingView ---------- */
+function emaA(a,n){const k=2/(n+1),o=new Array(a.length);let p;for(let i=0;i<a.length;i++){p=i?a[i]*k+p*(1-k):a[i];o[i]=p}return o}
+function rmaA(x,n){const o=new Array(x.length).fill(NaN),s=x.findIndex(v=>!isNaN(v));if(s<0||x.length-s<n)return o;let t=0;for(let i=s;i<s+n;i++)t+=x[i];o[s+n-1]=t/n;for(let i=s+n;i<x.length;i++)o[i]=(o[i-1]*(n-1)+x[i])/n;return o}
+function rsiA(c,n=14){const d=c.map((v,i)=>i?v-c[i-1]:NaN),u=rmaA(d.map(v=>isNaN(v)?NaN:Math.max(v,0)),n),w=rmaA(d.map(v=>isNaN(v)?NaN:Math.max(-v,0)),n);return u.map((x,i)=>isNaN(x)?NaN:w[i]===0?100:100-100/(1+x/w[i]))}
+function divg(b,r,lb=5,fresh=8){const n=r.length,pl=[],ph=[];for(let i=lb;i<n-lb;i++){const w=r.slice(i-lb,i+lb+1);if(w.some(isNaN))continue;if(r[i]===Math.min(...w))pl.push(i);if(r[i]===Math.max(...w))ph.push(i)}
+ let bu=null,be=null;if(pl.length>1){const a=pl.at(-2),c=pl.at(-1);if(b[c].l<b[a].l&&r[c]>r[a]&&c+lb>=n-1-fresh)bu=c}
+ if(ph.length>1){const a=ph.at(-2),c=ph.at(-1);if(b[c].h>b[a].h&&r[c]<r[a]&&c+lb>=n-1-fresh)be=c}
+ return bu!=null&&(be==null||bu>be)?'bullish':be!=null?'bearish':'none'}
+function analyze(b){if(!b||b.length<30)return null;const c=b.map(x=>x.c),r=rsiA(c),L=a=>a?+a.at(-1).toFixed(6):null;
+ const d={close:c.at(-1),ema50:c.length>=50?L(emaA(c,50)):null,ema100:c.length>=100?L(emaA(c,100)):null,ema200:c.length>=200?L(emaA(c,200)):null,rsi:isNaN(r.at(-1))?null:+r.at(-1).toFixed(2),div:divg(b,r),bars:b.length,t:b.at(-1).t};
+ const tr=d.ema50==null||d.ema200==null?null:d.close>d.ema200&&d.ema50>d.ema200?1:d.close<d.ema200&&d.ema50<d.ema200?-1:0;
+ const rs=d.rsi==null?null:d.rsi<30||(d.rsi<40&&tr===1)?1:d.rsi>70||(d.rsi>60&&tr===-1)?-1:0;
+ const dv=d.div==='bullish'?1:d.div==='bearish'?-1:0;
+ if(tr==null&&rs==null)return{...d,tr,rs,dv,score:null,sig:null};
+ const s=(tr||0)+(rs||0)+dv;return{...d,tr,rs,dv,score:s,sig:s>=2?'buy':s<=-2?'sell':'neutral'}}
+
+/* ---------- LIVE: stare per simbol ---------- */
+const LIVE={};  // key -> {bars:{1H:[...],...}, tf:{}, at, src}
+function liveCalc(key){const L=LIVE[key];if(!L)return;for(const k of TFS)if(L.bars[k])L.tf[k]=analyze(L.bars[k]);L.at=Date.now()}
+
+/* cripto: Binance, REST + websocket */
+const BN=['https://data-api.binance.vision','https://api.binance.com'],BIV={'1H':'1h','4H':'4h','1D':'1d','1M':'1M'};
+async function bnK(sym,iv){for(const h of BN){try{const r=await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${iv}&limit=1000`);if(r.ok)return(await r.json()).map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4]}))}catch{}}throw new Error('Binance indisponibil')}
+let ws=null,crState='–',wsH=0;const WSH=['wss://data-stream.binance.vision','wss://stream.binance.com:9443'];
+async function crStart(){
+ const cr=(D?.items||[]).filter(x=>x.mk==='cr');if(!cr.length)return;crState='se conectează…';renderLv();
+ await Promise.all(cr.map(async x=>{try{const b={};for(const k of TFS)b[k]=await bnK(x.tk+'USDT',BIV[k]);LIVE[x.key]={bars:b,tf:{},src:'Binance'};liveCalc(x.key)}catch{}}));
+ render();wsOpen()}
+function wsOpen(){
+ const cr=(D?.items||[]).filter(x=>x.mk==='cr'&&LIVE[x.key]);if(!cr.length){crState='indisponibil';renderLv();return}
+ try{ws?.close()}catch{}
+ const st=cr.flatMap(x=>TFS.map(k=>x.tk.toLowerCase()+'usdt@kline_'+BIV[k]));
+ let opened=false;ws=new WebSocket(WSH[wsH]+'/stream?streams='+st.join('/'));
+ ws.onopen=()=>{opened=true;crState='live';renderLv()};
+ ws.onclose=()=>{if(!opened)wsH=(wsH+1)%WSH.length;crState='oprit';renderLv();if(!document.hidden)setTimeout(()=>{if(!document.hidden&&(!ws||ws.readyState>1))wsOpen()},5000)};
+ ws.onmessage=e=>{try{const m=JSON.parse(e.data),k=m.data.k,x=cr.find(i=>i.tk+'USDT'===m.data.s);if(!x)return;const tf=Object.keys(BIV).find(t=>BIV[t]===k.i),b=LIVE[x.key].bars[tf],bar={t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c};
+  if(b.at(-1).t===bar.t)b[b.length-1]=bar;else if(bar.t>b.at(-1).t){b.push(bar);if(b.length>1000)b.shift()}dirty.add(x.key)}catch{}}}
+const dirty=new Set();setInterval(()=>{if(!dirty.size||document.hidden)return;for(const k of dirty)liveCalc(k);dirty.clear();render(true)},2000);
+
+/* acțiuni SUA: Twelve Data, cu limite (8/minut, 800/zi) */
+const TD='https://api.twelvedata.com/time_series',TIV={'1H':['1h',1000],'4H':['4h',600],'1D':['1day',400]};
+let tdKey=LS.get('radar-td',''),tdQ=[],tdBusy=false,tdMsg='';
+const today=()=>new Date().toISOString().slice(0,10);
+function tdUse(){const u=LS.get('radar-td-use',{d:'',n:0,ts:[]});if(u.d!==today()){u.d=today();u.n=0}return u}
+async function tdReq(sym,iv,size){
+ for(;;){const u=tdUse(),now=Date.now();u.ts=(u.ts||[]).filter(t=>now-t<61000);if(u.n>=790)throw new Error('Ai folosit cele 800 de cereri gratuite de azi.');
+  if(u.ts.length<8){u.ts.push(now);u.n++;LS.set('radar-td-use',u);break}
+  tdMsg=`aștept limita de 8 cereri/minut…`;renderLv();await new Promise(r=>setTimeout(r,61000-(now-u.ts[0])+300))}
+ const r=await fetch(`${TD}?symbol=${encodeURIComponent(sym)}&interval=${iv}&outputsize=${size}&apikey=${encodeURIComponent(tdKey)}`);const j=await r.json();
+ if(j.status==='error'||!j.values)throw new Error(j.message||'Twelve Data: eroare');
+ return j.values.map(v=>({t:Date.parse(v.datetime.replace(' ','T')),o:+v.open,h:+v.high,l:+v.low,c:+v.close})).reverse()}
+async function tdLoad(x){
+ const L=LIVE[x.key]||(LIVE[x.key]={bars:{},tf:{},src:'Twelve Data'});
+ for(const k of Object.keys(TIV))L.bars[k]=await tdReq(x.tk,...TIV[k]);
+ liveCalc(x.key);LS.set('radar-live-'+x.key,{tf:L.tf,at:L.at,day:L.bars['1D'].slice(-2).map(b=>b.c)})}
+function tdQueue(list){for(const x of list)if(!tdQ.includes(x))tdQ.push(x);tdRun()}
+async function tdRun(){if(tdBusy||!tdKey)return;tdBusy=true;
+ while(tdQ.length){const x=tdQ[0];tdMsg=`actualizez ${x.tk}… (${tdQ.length} în coadă)`;renderLv();
+  try{await tdLoad(x);tdMsg=''}catch(e){tdMsg=String(e.message||e);tdQ=[];break}
+  tdQ.shift();render(true)}
+ tdBusy=false;renderLv()}
+// cache: rezultatele live din sesiunea trecută (mai noi decât robotul) rămân vizibile
+function tdRestore(){for(const x of(D?.items||[]).filter(x=>x.mk==='us')){const c=LS.get('radar-live-'+x.key,null);if(c&&!LIVE[x.key])LIVE[x.key]={bars:{},tf:c.tf,at:c.at,src:'Twelve Data',day:c.day}}}
+setInterval(()=>{if(document.hidden||!tdKey)return;const now=Date.now();for(const k of open){const x=(D?.items||[]).find(i=>i.key===k&&i.mk==='us');if(x&&(!LIVE[k]||now-LIVE[k].at>120000))tdQueue([x])}},30000);
+
+/* ---------- vederea combinată: live dacă există, altfel robot ---------- */
+function V(x){const L=LIVE[x.key],rob={tf:x.tf,price:x.price,chg:x.chg1d,src:'robot',at:D?.generated?Date.parse(D.generated):null};
+ if(!L||!L.tf||!Object.keys(L.tf).length)return rob;
+ const robotAt=rob.at||0;if(x.mk==='us'&&L.at<robotAt)return rob;
+ const tf={...x.tf};for(const k of TFS)if(L.tf[k])tf[k]=L.tf[k];
+ const d1=L.bars?.['1D'],price=(L.tf['1H']||L.tf['1D'])?.close??x.price;
+ let chg=x.chg1d;if(d1&&d1.length>1)chg=(d1.at(-1).c/d1.at(-2).c-1)*100;else if(L.day)chg=(L.day[1]/L.day[0]-1)*100;
+ return{tf,price,chg,src:L.src,at:L.at,live:x.mk==='cr'?crState==='live':Date.now()-L.at<600000}}
+
+function spark(a){a=(a||[]).filter(v=>v!=null);if(a.length<2)return'';const mn=Math.min(...a),mx=Math.max(...a),w=84,h=34,up=a.at(-1)>=a[0];
  const pts=a.map((v,i)=>`${(i/(a.length-1)*w).toFixed(1)},${(h-2-(v-mn)/((mx-mn)||1)*(h-4)).toFixed(1)}`).join(' ');
  return`<svg class="sp" viewBox="0 0 ${w} ${h}" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${up?'var(--ok)':'var(--red)'}" stroke-width="1.8" stroke-linejoin="round"/></svg>`}
 function flake(sc,total,R=44){const pt=(i,r)=>{const a=-Math.PI/2+i*2*Math.PI/5;return[+(Math.cos(a)*r).toFixed(1),+(Math.sin(a)*r).toFixed(1)]};
@@ -164,23 +252,30 @@ function flake(sc,total,R=44){const pt=(i,r)=>{const a=-Math.PI/2+i*2*Math.PI/5;
  const h=Math.round(Math.min(1,total/30)*130);
  return`<svg viewBox="-60 -55 120 110" aria-hidden="true">${g}<path d="${d}Z" fill="hsl(${h} 75% 45%)" fill-opacity=".6" stroke="hsl(${h} 80% 38%)" stroke-width="1.5"/><text x="0" y="6" text-anchor="middle" fill="currentColor" font-size="17" font-weight="800">${nf(total,0)}</text></svg>`}
 
-function setTab(t){tab=t;try{localStorage.setItem('radar-tab',t)}catch{}$$('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));for(const k of['sig','fun','log','set'])$('#p-'+k).hidden=k!==t;window.scrollTo(0,0)}
+function setTab(t){tab=t;LS.set('radar-tab',t);$$('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));for(const k of['sig','fun','log','set'])$('#p-'+k).hidden=k!==t;window.scrollTo(0,0)}
 
-function renderSig(){
- const it=D?.items||[];
- const nb=it.reduce((a,x)=>a+TFS.filter(k=>x.tf?.[k]?.sig==='buy').length,0),ns=it.reduce((a,x)=>a+TFS.filter(k=>x.tf?.[k]?.sig==='sell').length,0);
+function renderLv(){
+ const us=(D?.items||[]).filter(x=>x.mk==='us'),u=tdUse();
+ $('#lv').innerHTML=`<span class="bd ${crState==='live'?'on':''}"><i></i>Cripto: ${esc(crState)}</span>`+
+ (us.length?(tdKey?`<button class="btn" id="tdall" ${tdBusy?'disabled':''}>Actualizează live SUA</button><span>${esc(tdMsg||`${u.n}/800 cereri azi`)}</span>`:`<span>SUA live: adaugă cheia Twelve Data în <a href="#" id="gos">Setări</a></span>`):'');
+ const a=$('#tdall');if(a)a.onclick=()=>tdQueue(us);const g=$('#gos');if(g)g.onclick=e=>{e.preventDefault();setTab('set')}}
+
+function renderSig(soft){
+ const it=D?.items||[],VV=Object.fromEntries(it.map(x=>[x.key,V(x)]));
+ const nb=it.reduce((a,x)=>a+TFS.filter(k=>VV[x.key].tf?.[k]?.sig==='buy').length,0),ns=it.reduce((a,x)=>a+TFS.filter(k=>VV[x.key].tf?.[k]?.sig==='sell').length,0);
  $('#nb').textContent=it.length?nb:'–';$('#ns').textContent=it.length?ns:'–';$('#nn').textContent=it.length||'–';
+ renderLv();
  const F=[['all','Toate'],['act','Cu semnal'],['ro','BVB'],['us','SUA'],['cr','Cripto']];
  $('#flt').innerHTML=F.map(([k,l])=>`<button type="button" data-f="${k}" aria-pressed="${flt===k}">${l}</button>`).join('');
- if(!it.length){$('#list').innerHTML=`<div class="card empty"><h2>${D?'Așteaptă prima rulare':'Nu am putut încărca datele'}</h2><p class="muted">${D?'Robotul nu a rulat încă. Pe GitHub: Actions → Radar → Run workflow. Durează 3–5 minute.':'Verifică conexiunea și apasă reîncarcă.'}</p></div>`;return}
- const L=it.filter(x=>flt==='all'||(flt==='act'?TFS.some(k=>['buy','sell'].includes(x.tf?.[k]?.sig))||x.hits?.length:x.mk===flt));
- $('#list').innerHTML=L.length?L.map(x=>{const o=open.has(x.key),up=(x.chg1d??0)>=0;
-  return`<div class="it ${o?'open':''}"><button type="button" data-k="${esc(x.key)}" aria-expanded="${o}"><div class="ih"><div><h3>${esc(x.tk)}<small>${MKL[x.mk]}</small></h3><p>${esc(x.name)}</p></div>${spark(x.spark,up)}<div class="pr"><b>${pd(x.price)}</b><span class="${up?'up':'dn'}">${x.chg1d==null?'':(x.chg1d>0?'+':'')+nf(x.chg1d,2)+'%'}</span></div></div>
-<div class="tfr">${TFS.map(k=>`<div>${TFL[k]}<br>${pill(x.tf?.[k]?.sig)}</div>`).join('')}</div>${(x.hits||[]).map(h=>`<p class="hit">${esc(h)}</p>`).join('')}</button>
-<div class="det"><div class="scroll"><table><tr><th>Interval</th><th>vs EMA50</th><th>vs EMA100</th><th>vs EMA200</th><th>RSI</th><th>Diverg.</th></tr>${TFS.map(k=>{const t=x.tf?.[k];if(!t)return`<tr><td>${TFL[k]}</td><td colspan="5" class="muted">fără date</td></tr>`;
+ if(!it.length){$('#list').innerHTML=`<div class="card empty"><h2>${D?'Așteaptă prima rulare':'Nu am putut încărca datele'}</h2><p class="muted">${D?'Robotul nu a rulat încă. Pe GitHub: Actions → Radar → Run workflow.':'Verifică conexiunea și apasă reîncarcă.'}</p></div>`;return}
+ const L=it.filter(x=>flt==='all'||(flt==='act'?TFS.some(k=>['buy','sell'].includes(VV[x.key].tf?.[k]?.sig))||x.hits?.length:x.mk===flt));
+ $('#list').innerHTML=L.length?L.map(x=>{const v=VV[x.key],o=open.has(x.key),up=(v.chg??0)>=0;
+  return`<div class="it ${o?'open':''}"><button type="button" data-k="${esc(x.key)}" aria-expanded="${o}"><div class="ih"><div><h3>${esc(x.tk)}<small>${MKL[x.mk]}</small></h3><p>${esc(x.name)}</p><span class="bd ${v.live?'on':''}"><i></i>${v.src==='robot'?'Robot '+(v.at?esc(ago(v.at)):''):(v.live?'Live':'')+' '+esc(v.src)+(x.mk==='us'?' · '+esc(ago(v.at)):'')}</span></div>${spark(x.spark)}<div class="pr"><b>${pd(v.price)}</b><span class="${up?'up':'dn'}">${v.chg==null?'':(v.chg>0?'+':'')+nf(v.chg,2)+'%'}</span></div></div>
+<div class="tfr">${TFS.map(k=>`<div>${TFL[k]}<br>${pill(v.tf?.[k]?.sig)}</div>`).join('')}</div>${(x.hits||[]).map(h=>`<p class="hit">${esc(h)}</p>`).join('')}</button>
+<div class="det"><div class="scroll"><table><tr><th>Interval</th><th>vs EMA50</th><th>vs EMA100</th><th>vs EMA200</th><th>RSI</th><th>Diverg.</th></tr>${TFS.map(k=>{const t=v.tf?.[k];if(!t)return`<tr><td>${TFL[k]}</td><td colspan="5" class="muted">fără date</td></tr>`;
    const rel=e=>e?`<span class="${t.close>=e?'up':'dn'}">${t.close>=e?'+':''}${nf((t.close/e-1)*100,1)}%</span>`:'–';
    return`<tr><td>${TFL[k]}</td><td>${rel(t.ema50)}</td><td>${rel(t.ema100)}</td><td>${rel(t.ema200)}</td><td class="${t.rsi<30?'up':t.rsi>70?'dn':''}">${nf(t.rsi,1)}</td><td>${t.div==='bullish'?'<span class="up">bullish</span>':t.div==='bearish'?'<span class="dn">bearish</span>':'–'}</td></tr>`}).join('')}</table></div>
-<p class="small muted">Prețul față de fiecare medie, în procente. ${x.cur?'Prețuri în '+esc(x.cur)+'.':''}</p>
+<p class="small muted">Prețul față de fiecare medie, în procente.${x.cur?' Prețuri în '+esc(x.cur)+'.':''}${x.mk==='cr'?' Lumânări Binance, perechea '+esc(x.tk)+'USDT.':x.mk==='us'?(tdKey?' Cât timp cardul e deschis, se reîmprospătează live la 2 minute.':' Pentru live, adaugă cheia Twelve Data în Setări.'):' BVB: date întârziate.'}</p>
 <div class="row"><a class="btn" href="${tv(x)}" target="_blank" rel="noopener">Grafic în TradingView</a></div></div></div>`}).join(''):'<div class="card empty"><p class="muted">Nimic în acest filtru.</p></div>'}
 
 function renderFun(){
@@ -199,25 +294,28 @@ function renderLog(){
 
 function renderSet(){
  const r=D?.repo;
- $('#stat').innerHTML=`<h3>Stare</h3><p>${D?.generated?'Ultima rulare: <b>'+esc(new Date(D.generated).toLocaleString('ro-RO',{dateStyle:'medium',timeStyle:'short'}))+'</b>':'Robotul nu a rulat încă.'}</p><p class="small muted">${(D?.items||[]).length} simboluri urmărite. Rulează automat în fiecare oră.</p>${(D?.errors||[]).length?`<p class="err">Fără date pentru: ${D.errors.map(e=>esc(e.tk)).join(', ')}. Verifică simbolul în Yahoo Finance.</p>`:''}`;
- $('#gh').innerHTML=r&&/^[\w.-]+\/[\w.-]+$/.test(r)?`<a class="btn" href="https://github.com/${esc(r)}/edit/main/config.json" target="_blank" rel="noopener">Editează lista</a><a class="btn" href="https://github.com/${esc(r)}/actions/workflows/scan.yml" target="_blank" rel="noopener">Rulează acum</a>`:'<p class="small muted">Linkurile apar după prima rulare.</p>'}
+ $('#stat').innerHTML=`<h3>Stare</h3><p>${D?.generated?'Ultima rulare a robotului: <b>'+esc(new Date(D.generated).toLocaleString('ro-RO',{dateStyle:'medium',timeStyle:'short'}))+'</b>':'Robotul nu a rulat încă.'}</p><p class="small muted">${(D?.items||[]).length} simboluri urmărite. Robotul rulează la 15 minute.</p>${(D?.errors||[]).length?`<p class="err">Fără date pentru: ${D.errors.map(e=>esc(e.tk)).join(', ')}. Verifică simbolul.</p>`:''}`;
+ $('#gh').innerHTML=r&&/^[\w.-]+\/[\w.-]+$/.test(r)?`<a class="btn" href="https://github.com/${esc(r)}/edit/main/config.json" target="_blank" rel="noopener">Editează lista</a><a class="btn" href="https://github.com/${esc(r)}/actions/workflows/scan.yml" target="_blank" rel="noopener">Rulează acum</a>`:'<p class="small muted">Linkurile apar după prima rulare.</p>';
+ const u=tdUse();$('#tdst').textContent=tdKey?`Cheie salvată pe acest telefon. Folosite azi: ${u.n} din 800 de cereri.`:'Nicio cheie salvată.'}
 
-function render(){renderSig();renderFun();renderLog();renderSet();
- $('#upd').textContent=D?.generated?'Actualizat '+new Date(D.generated).toLocaleString('ro-RO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):D?'Așteaptă prima rulare':'Offline'}
+function render(soft){renderSig(soft);if(!soft){renderFun();renderLog();renderSet()}
+ $('#upd').textContent=D?.generated?'Robot '+new Date(D.generated).toLocaleString('ro-RO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):D?'Așteaptă prima rulare':'Offline'}
 
 async function load(){$('#upd').textContent='Se încarcă…';
- try{const r=await fetch('data.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;D=await r.json();try{localStorage.setItem('radar-data',JSON.stringify(D))}catch{}}
- catch{try{D=JSON.parse(localStorage.getItem('radar-data'))}catch{D=null}}
- render()}
+ try{const r=await fetch('data.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;D=await r.json();LS.set('radar-data',D)}catch{D=LS.get('radar-data',null)}
+ tdRestore();render();if(!ws||ws.readyState>1)crStart()}
 
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.tab)setTab(b.dataset.tab);
- else if(b.dataset.f){flt=b.dataset.f;try{localStorage.setItem('radar-flt',flt)}catch{}renderSig()}
- else if(b.dataset.k){const k=b.dataset.k;open.has(k)?open.delete(k):open.add(k);const box=b.parentElement;box.classList.toggle('open');b.setAttribute('aria-expanded',open.has(k))}});
+ else if(b.dataset.f){flt=b.dataset.f;LS.set('radar-flt',flt);renderSig()}
+ else if(b.dataset.k){const k=b.dataset.k;open.has(k)?open.delete(k):open.add(k);b.parentElement.classList.toggle('open');b.setAttribute('aria-expanded',open.has(k));
+  const x=(D?.items||[]).find(i=>i.key===k);if(open.has(k)&&x?.mk==='us'&&tdKey&&(!LIVE[k]||Date.now()-LIVE[k].at>120000))tdQueue([x])}});
+$('#tdf').addEventListener('submit',e=>{e.preventDefault();const v=$('#tdk').value.trim();tdKey=v;LS.set('radar-td',v);$('#tdk').value='';tdMsg='';renderSet();renderLv();
+ const us=(D?.items||[]).filter(x=>x.mk==='us');if(v&&us.length)tdQueue([us[0]])});
 $('#rf').onclick=load;
 let dp=null;addEventListener('beforeinstallprompt',e=>{e.preventDefault();dp=e;$('#inst').hidden=false});
 $('#inst').onclick=async()=>{if(!dp)return;dp.prompt();await dp.userChoice;dp=null;$('#inst').hidden=true};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden&&D?.generated&&Date.now()-new Date(D.generated)>30*60e3)load()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){try{ws?.close()}catch{}}else{if(D?.generated&&Date.now()-Date.parse(D.generated)>15*60e3)load();else crStart()}});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 setTab(tab);load();
 }
