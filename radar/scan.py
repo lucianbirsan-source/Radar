@@ -767,12 +767,24 @@ def main():
                 else:
                     lines.append(f"  {i['text']}")
             lines.append("")
-        lines += ["Semnalele trec prin filtre: confirmare pe intervalul mai mare, ADX și volum.",
+        lines += ["Semnalele trec prin filtre: interval mai mare, ADX, volum, CMF, preț întins și piața generală.",
                   "Semnalele aplică regulile tale pe lumânări Yahoo Finance (acțiuni) și Binance (cripto). Nu sunt recomandări.", app]
         subj = "Radar: " + ", ".join(f"{n['tk']}" for n in news[:6]) + (" și altele" if len(news) > 6 else "")
         send_mail(subj, "\n".join(lines))
     else:
         print("Nimic nou.")
+    # email doar când apar simboluri NOI fără date, nu la fiecare rulare
+    bad = sorted(e["tk"] for e in errors)
+    new_bad = sorted(set(bad) - set(state.get("err_keys", [])))
+    if new_bad and not first:
+        try:
+            send_mail("Radar: probleme cu datele",
+                      "Robotul nu a primit date pentru: " + ", ".join(new_bad) + ".\n\n"
+                      + "\n".join(f"{e['tk']}: {e['err']}" for e in errors if e["tk"] in new_bad)
+                      + "\n\nCelelalte simboluri merg normal. Dacă problema persistă o zi, simbolul poate fi greșit sau scos de pe bursă.\n" + app)
+        except Exception:
+            traceback.print_exc()
+    state["err_keys"] = bad
     try:
         import news as news_feed
         news_feed.run([(x["mk"], x["tk"]) for x in out], {x["key"]: x["name"] for x in out})

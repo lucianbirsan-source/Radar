@@ -63,6 +63,7 @@ main{padding-bottom:calc(100px + env(safe-area-inset-bottom))}
 .rw .pr b{font-size:16px}.rw .pr span{font-size:12px}
 .lvd{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--ok);margin-right:5px;vertical-align:2px}
 .it.hot{box-shadow:inset 4px 0 0 var(--acc)}.it.hot.s-buy{box-shadow:inset 4px 0 0 var(--ok)}.it.hot.s-sell{box-shadow:inset 4px 0 0 var(--red)}
+.stl{flex-basis:100%;background:rgba(229,72,77,.12);color:var(--red);border-radius:12px;padding:10px 12px;font-weight:600}#upd.stale{color:var(--red);font-weight:600}
 .lg2{padding:16px 16px 4px}.grp{background:var(--card);border-radius:22px;overflow:hidden;margin:6px 0 10px}.grp .it{margin:0;border-radius:0;border-bottom:1px solid var(--line)}.grp .it:last-child{border-bottom:0}.grp .it>button{padding:11px 16px}
 .sigs{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .spk{display:flex;align-items:center;gap:10px;margin:4px 0 10px;font-size:12px;color:var(--g)}.spk .sp{width:160px;height:44px}
@@ -309,7 +310,7 @@ function setTab(t){tab=t;LS.set('radar-tab',t);$$('nav button').forEach(b=>b.set
 
 function renderLv(){
  const us=(D?.items||[]).filter(x=>x.mk==='us'),u=tdUse();
- $('#lv').innerHTML=`<span class="bd ${crState==='live'?'on':''}"><i></i>Cripto: ${esc(crState)}</span>`+
+ $('#lv').innerHTML=staleLine()+`<span class="bd ${crState==='live'?'on':''}"><i></i>Cripto: ${esc(crState)}</span>`+
  (us.length?(tdKey?`<button class="btn" id="tdall" ${tdBusy?'disabled':''}>Actualizează live SUA</button><span>${esc(tdMsg||`${u.n}/800 cereri azi`)}</span>`:`<span>SUA live: adaugă cheia Twelve Data în <a href="#" id="gos">Setări</a></span>`):'')+regLine();
  const a=$('#tdall');if(a)a.onclick=()=>tdQueue(us);const g=$('#gos');if(g)g.onclick=e=>{e.preventDefault();setTab('set')}}
 
@@ -327,6 +328,8 @@ ${blkNote(v)}<div class="spk">${spark(x.spark)}<span>Ultimele 90 de zile<br>(în
    return`<tr><td>${TFL[k]}</td><td>${rel(t.ema50)}</td><td>${rel(t.ema100)}</td><td>${rel(t.ema200)}</td><td class="${t.rsi<30?'up':t.rsi>70?'dn':''}">${nf(t.rsi,1)}</td><td>${t.div==='bullish'?'<span class="up">bullish</span>':t.div==='bearish'?'<span class="dn">bearish</span>':'–'}</td></tr>`}).join('')}</table></div>
 <p class="small muted">${v.src==='robot'?'Date de la robot, '+(v.at?esc(ago(v.at)):'')+'. ':v.live?'Live, '+esc(v.src)+'. ':esc(v.src)+', '+esc(ago(v.at))+'. '}Prețul față de fiecare medie, în procente.${x.cur?' Prețuri în '+esc(x.cur)+'.':''}${x.mk==='cr'?' Lumânări Binance, perechea '+esc(x.tk)+'USDT.':x.mk==='us'?(tdKey?' Cât timp cardul e deschis, se reîmprospătează live la 2 minute.':' Pentru live, adaugă cheia Twelve Data în Setări.'):' BVB: date întârziate.'}</p>
 ${symNews(x.key)}<div class="row"><a class="btn" href="${tv(x)}" target="_blank" rel="noopener">Grafic în TradingView</a></div></div></div>`}
+function staleH(){return D?.generated?(Date.now()-Date.parse(D.generated))/36e5:0}
+function staleLine(){const h=staleH();if(h<2)return'';return`<span class="stl">⚠ Robotul n-a mai rulat de ${h<48?Math.floor(h)+' ore':Math.floor(h/24)+' zile'}. Semnalele și alertele pe email sunt vechi până repornește.</span>`}
 function regLine(){const r=D?.regime;if(!r)return'';const t=v=>v===1?'<b class="up">în creștere</b>':v===-1?'<b class="dn">în scădere</b>':'<b>fără direcție</b>';return`<span style="flex-basis:100%">Piața generală: S&amp;P 500 ${t(r.us)} · Bitcoin ${t(r.cr)}</span>`}
 function blkNote(v){const b=TFS.filter(k=>v.tf?.[k]?.blk).map(k=>`${TFL[k]}: ${SIG[v.tf[k].raw]} oprit, ${esc(v.tf[k].blk)}`);return b.length?`<p class="small muted" style="margin:8px 0 0">Filtre: ${b.join('; ')}.</p>`:''}
 function renderSig(soft){
@@ -390,12 +393,12 @@ const symNews=k=>{const v=N?.symbols?.[k];return v&&v.length?`<div class="nws"><
 
 function renderSet(){
  const r=D?.repo;
- $('#stat').innerHTML=`<h3>Stare</h3><p>${D?.generated?'Ultima rulare a robotului: <b>'+esc(new Date(D.generated).toLocaleString('ro-RO',{dateStyle:'medium',timeStyle:'short'}))+'</b>':'Robotul nu a rulat încă.'}</p><p class="small muted">${(D?.items||[]).length} simboluri urmărite. Robotul rulează la 15 minute.</p>${(D?.errors||[]).length?`<p class="err">Fără date pentru: ${D.errors.map(e=>esc(e.tk)).join(', ')}. Verifică simbolul.</p>`:''}`;
+ $('#stat').innerHTML=`<h3>Stare</h3><p>${D?.generated?'Ultima rulare a robotului: <b>'+esc(new Date(D.generated).toLocaleString('ro-RO',{dateStyle:'medium',timeStyle:'short'}))+'</b>':'Robotul nu a rulat încă.'}</p><p class="small muted">${(D?.items||[]).length} simboluri urmărite. Robotul rulează la 15 minute. Dacă trec peste 2 ore fără rulare, apare un avertisment roșu pe pagina Semnale.</p>${(D?.errors||[]).length?`<p class="err">Fără date pentru: ${D.errors.map(e=>esc(e.tk)).join(', ')}. Verifică simbolul.</p>`:''}`;
  $('#gh').innerHTML=r&&/^[\w.-]+\/[\w.-]+$/.test(r)?`<a class="btn" href="https://github.com/${esc(r)}/edit/main/config.json" target="_blank" rel="noopener">Editează lista</a><a class="btn" href="https://github.com/${esc(r)}/actions/workflows/scan.yml" target="_blank" rel="noopener">Rulează acum</a>`:'<p class="small muted">Linkurile apar după prima rulare.</p>';
  const u=tdUse();$('#tdst').textContent=tdKey?`Cheie salvată pe acest telefon. Folosite azi: ${u.n} din 800 de cereri.`:'Nicio cheie salvată.'}
 
 function render(soft){renderSig(soft);if(!soft){renderFun();renderNews();renderLog();renderSet()}
- $('#upd').textContent=D?.generated?'Robot '+new Date(D.generated).toLocaleString('ro-RO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):D?'Așteaptă prima rulare':'Offline'}
+ $('#upd').textContent=D?.generated?'Robot '+new Date(D.generated).toLocaleString('ro-RO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):D?'Așteaptă prima rulare':'Offline';$('#upd').classList.toggle('stale',staleH()>=2)}
 
 async function load(){$('#upd').textContent='Se încarcă…';
  try{const r=await fetch('data.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;D=await r.json();LS.set('radar-data',D)}catch{D=LS.get('radar-data',null)}
