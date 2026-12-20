@@ -293,21 +293,6 @@ def vol_ratio(df, n=20):
     return float(v[-2] / m)
 
 
-def cmf(df, n=20):
-    """Chaikin Money Flow pe ultimele n lumânări ÎNCHISE: peste 0 banii intră, sub 0 ies."""
-    if "Volume" not in df or len(df) < n + 1:
-        return None
-    x = df.iloc[-n - 1:-1]
-    h, l, c, v = (x[k].values.astype(float) for k in ("High", "Low", "Close", "Volume"))
-    rng = h - l
-    with np.errstate(divide="ignore", invalid="ignore"):
-        mfm = np.where(rng > 0, ((c - l) - (h - c)) / rng, 0.0)
-    vs = np.nansum(v)
-    if not vs or np.count_nonzero(v) < n // 2:
-        return None
-    return float(np.nansum(mfm * v) / vs)
-
-
 def analyze_tf(df):
     if df is None or len(df) < 30:
         return None
@@ -321,7 +306,7 @@ def analyze_tf(df):
         ema200=rnd(ema(c, 200).iloc[-1], 6) if len(c) >= 200 else None,
         rsi=rnd(r.iloc[-1], 2),
         div=divergence(df, r),
-        adx=rnd(adx, 1), pdi=rnd(pdi, 1), mdi=rnd(mdi, 1), atr=rnd(atr, 6), vr=rnd(vol_ratio(df), 2), cmf=rnd(cmf(df), 3),
+        adx=rnd(adx, 1), pdi=rnd(pdi, 1), mdi=rnd(mdi, 1), atr=rnd(atr, 6), vr=rnd(vol_ratio(df), 2),
         bars=int(len(df)),
         t=df.index[-1].isoformat(),
     )
@@ -332,19 +317,14 @@ def analyze_tf(df):
 
 # ---------------------------------------------------------------- filtre ascunse
 HIGHER = {"1H": ["4H", "1D"], "4H": ["1D"], "1D": ["1M"], "1M": []}
-ADX_MIN, VOL_MIN, CMF_MIN, EXT_MAX = 25, 0.7, 0.05, 3.0
-FILTER_V = 2  # crește la fiecare schimbare de reguli, ca statistica din Istoric să nu amestece semnalele
+ADX_MIN, VOL_MIN = 25, 0.7
 
 
-def apply_filters(tf, regime=0):
+def apply_filters(tf):
     """Semnalul brut trece doar dacă:
     1) niciun interval mai mare nu are trend contra (1H se uită la 4H și zi, 4H la zi, ziua la lună);
     2) nu există trend puternic contra (ADX >= 25 cu DI-ul opus);
-    3) volumul lumânării închise nu e slab (sub 70% din medie), cu excepția semnalelor foarte puternice (scor 3);
-    4) banii nu curg în sens opus (Chaikin Money Flow pe 20 de lumânări, prag ±0,05);
-    5) prețul nu e deja prea departe de EMA 50 (peste 3 × ATR): intrare târzie, risc de revenire;
-    6) la cumpărare, piața generală nu e în scădere (S&P 500 pentru SUA, Bitcoin pentru restul cripto).
-       Vânzările nu se opresc aici: sunt avertismente de ieșire și contează și în piață bună."""
+    3) volumul lumânării închise nu e slab (sub 70% din medie), cu excepția semnalelor foarte puternice (scor 3)."""
     for k in TFS:
         d = tf.get(k)
         if not d or "raw" not in d:
@@ -363,14 +343,6 @@ def apply_filters(tf, regime=0):
                 why = f"trend puternic contra (ADX {fmt(d['adx'], 0)})"
         if not why and d.get("vr") is not None and d["vr"] < VOL_MIN and abs(d.get("score") or 0) < 3:
             why = f"volum slab ({fmt(d['vr'] * 100, 0)}% din medie)"
-        if not why and d.get("cmf") is not None and s * d["cmf"] < -CMF_MIN:
-            why = f"{'banii ies' if s == 1 else 'banii intră'} (CMF {fmt(d['cmf'], 2)})"
-        if not why and d.get("atr") and d.get("ema50") is not None:
-            ext = (d["close"] - d["ema50"]) / d["atr"]
-            if s * ext > EXT_MAX:
-                why = f"preț prea întins față de EMA 50 ({fmt(abs(ext), 1)} × ATR)"
-        if not why and s == 1 and regime == -1:
-            why = "piața generală e în scădere"
         if why:
             d["sig"], d["blk"] = "neutral", why
     return tf
@@ -404,8 +376,6 @@ def reason(d):
         p.append(f"ADX {fmt(d['adx'], 0)}")
     if d.get("vr") is not None:
         p.append(f"volum {fmt(d['vr'] * 100, 0)}% din medie")
-    if d.get("cmf") is not None:
-        p.append(f"CMF {fmt(d['cmf'], 2)}")
     return ", ".join(p)
 
 
@@ -501,10 +471,6 @@ def score(d, mk, price):
     base = fcf if use_fcf else eps
     fv = dcf(base, g1, m["r"], m["gt"])
     disc = (fv - price) / fv * 100 if fv and price else None
-    # DCF-ul nu are sens când rezultatul e la ani-lumină de preț (IPO recent, companie ciclică,
-    # profit de vârf): atunci nu-l punem la socoteală și îl marcăm „nesigur”.
-    dcf_ok = bool(fv and price and 0.4 <= price / fv <= 2.5)
-    disc_s = disc if dcf_ok else None
     peg = d["pe"] / growth if d["pe"] and d["pe"] > 0 and growth and growth > 0 else None
     up = (d["target"] / price - 1) * 100 if d["target"] and price else None
     margin_now = d.get("mNow") if d.get("mNow") is not None else d["margin"]
@@ -516,8 +482,8 @@ def score(d, mk, price):
     X = lambda v: "–" if v is None else fmt(v, 2) + "x"
     NA = lambda t: [t, "n/a la financiare", None]
     C = {
-        "val": [c("Preț sub valoarea justă DCF", disc_s, lambda v: v > 0, P(disc) if dcf_ok else "nesigur"),
-                c("Discount de peste 20%", disc_s, lambda v: v > 20, P(disc) if dcf_ok else "nesigur"),
+        "val": [c("Preț sub valoarea justă DCF", disc, lambda v: v > 0, P(disc)),
+                c("Discount de peste 20%", disc, lambda v: v > 20, P(disc)),
                 c("P/E sub 15", d["pe"], lambda v: 0 < v < 15, fmt(d["pe"], 1)),
                 c("P/B sub 1,5", d["pb"], lambda v: 0 < v < 1.5, fmt(d["pb"], 2)),
                 c("PEG sub 1", peg, lambda v: v < 1, fmt(peg, 2)),
@@ -558,34 +524,13 @@ def score(d, mk, price):
         s = passed * 6 / len(known) if len(known) >= 3 else float(passed)
         sc[k] = dict(s=round(s, 2), known=len(known))
         total += s
-    return dict(scores=sc, total=round(total, 1), checks=C, fv=rnd(fv, 4), disc=rnd(disc, 1), dcf_ok=dcf_ok, g1=g1,
+    return dict(scores=sc, total=round(total, 1), checks=C, fv=rnd(fv, 4), disc=rnd(disc, 1), g1=g1,
                 pe=rnd(d["pe"], 2), pb=rnd(d["pb"], 2), roe=rnd(d["roe"], 1), divY=rnd(d["divY"], 2),
                 de=rnd(d["de"], 1), sector=d["sector"], fin=d["fin"], name=d["name"], currency=d["currency"])
 
 
 # ---------------------------------------------------------------- un simbol
-def market_regime():
-    """Trendul pieței pe zi: 1 sus, -1 jos, 0 neclar. SUA = SPY (S&P 500), cripto = Bitcoin.
-    BVB nu are indicele BET gratuit pe Yahoo, așa că acolo filtrul nu se aplică."""
-    def tr_of(df):
-        if df is None or len(df) < 200:
-            return 0
-        c = df["Close"]
-        last, e50, e200 = float(c.iloc[-1]), float(ema(c, 50).iloc[-1]), float(ema(c, 200).iloc[-1])
-        return 1 if last > e200 and e50 > e200 else -1 if last < e200 and e50 < e200 else 0
-    out = {"us": 0, "cr": 0, "ro": 0}
-    try:
-        out["us"] = tr_of(clean_jumps(FETCH("SPY", "2y", "1d")))
-    except Exception as e:
-        print(f"SPY indisponibil: {e}")
-    try:
-        out["cr"] = tr_of(BINANCE("BTC", "1d"))
-    except Exception as e:
-        print(f"BTC zilnic indisponibil: {e}")
-    return out
-
-
-def scan_symbol(mk, tk, cfg, fund_cache, regime=None):
+def scan_symbol(mk, tk, cfg, fund_cache):
     ys = ysym(mk, tk)
     want = cfg.get("timeframes", TFS)
     src, source = None, "Yahoo"
@@ -599,8 +544,7 @@ def scan_symbol(mk, tk, cfg, fund_cache, regime=None):
         d1 = clean_jumps(FETCH(ys, "5y", "1d"))
         m1 = clean_jumps(FETCH(ys, "max", "1mo"))
         src = {"1H": h1, "4H": resample(h1, "4h"), "1D": d1, "1M": m1}
-    rg = 0 if (mk == "cr" and tk == "BTC") else (regime or {}).get(mk, 0)
-    tf = apply_filters({k: analyze_tf(src[k]) if k in want else None for k in TFS}, rg)
+    tf = apply_filters({k: analyze_tf(src[k]) if k in want else None for k in TFS})
     if all(v is None for v in tf.values()):
         raise RuntimeError(f"Yahoo nu are date pentru {ys}")
     base = d1 if d1 is not None and len(d1) else h1
@@ -620,8 +564,7 @@ def scan_symbol(mk, tk, cfg, fund_cache, regime=None):
             raw = fundamentals(mk, tk, price)
             fund_cache[key] = dict(ts=time.time(), raw=raw)
         fund = score(raw, mk, price)
-    hist = h1["Close"] if h1 is not None and len(h1) else (d1["Close"] if d1 is not None else None)
-    return dict(tf=tf, price=rnd(price, 6), chg1d=rnd(chg, 2), spark=spark, fund=fund, source=source, hist=hist)
+    return dict(tf=tf, price=rnd(price, 6), chg1d=rnd(chg, 2), spark=spark, fund=fund, source=source)
 
 
 def price_hits(it, price, cur):
@@ -683,15 +626,11 @@ def main():
             print(f"CoinGecko indisponibil: {e}")
     on = set(cfg.get("email_on", ["buy", "sell"]))
     out, news, errors = [], [], []
-    if state.get("fv") != FILTER_V:
-        state["fv"], state["fv_since"] = FILTER_V, stamp.isoformat(timespec="minutes")
-    regime = market_regime()
-    print(f"Piața generală: {regime}")
     for mk, it in items:
         tk, key = it["tk"], f"{mk}-{it['tk']}"
         print(f"→ {key}")
         try:
-            r = scan_symbol(mk, tk, cfg, fund_cache, regime)
+            r = scan_symbol(mk, tk, cfg, fund_cache)
         except Exception as e:
             traceback.print_exc()
             errors.append(dict(key=key, tk=tk, mk=mk, err=str(e)[:200]))
@@ -720,27 +659,12 @@ def main():
             news.append(dict(key=key, tk=tk, mk=mk, name=name, price=r["price"], cur=cur, items=entry_news, big=big_tr))
             for n in entry_news:
                 log.insert(0, dict(t=stamp.isoformat(timespec="minutes"), key=key, tk=tk, mk=mk,
-                                   tf=n.get("tf"), sig=n.get("sig"), text=n.get("text") or n.get("why"),
-                                   p=r["price"], lv=[rnd(x, 6) for x in n["lv"]] if n.get("lv") else None,
-                                   fv=FILTER_V if n.get("tf") else None))
-        # semnalele vechi, salvate înainte să reținem prețul: îl luăm din istoricul orar
-        h = r.get("hist")
-        if h is not None and len(h):
-            for e in log:
-                if e.get("key") == key and e.get("p") is None and e.get("sig"):
-                    try:
-                        ts = pd.Timestamp(e["t"])
-                        idx = h.index.tz_convert(ts.tzinfo) if h.index.tz is not None else h.index
-                        sub = h[idx <= ts]
-                        if len(sub):
-                            e["p"] = rnd(float(sub.iloc[-1]), 6)
-                    except Exception:
-                        pass
+                                   tf=n.get("tf"), sig=n.get("sig"), text=n.get("text") or n.get("why")))
         out.append(dict(key=key, mk=mk, tk=tk, name=name, cur=cur, price=r["price"], chg1d=r["chg1d"],
                         spark=r["spark"], tf=r["tf"], fund=r["fund"], top=bool(it.get("top")), source=r["source"],
                         alerts={k: it[k] for k in ("below", "above") if k in it}, hits=[h["text"] for h in hits]))
     del log[300:]
-    data = dict(generated=stamp.isoformat(timespec="minutes"), items=out, errors=errors, log=log[:150], regime=regime, filter_v=FILTER_V, filter_since=state.get("fv_since"),
+    data = dict(generated=stamp.isoformat(timespec="minutes"), items=out, errors=errors, log=log[:150],
                 repo=os.environ.get("GITHUB_REPOSITORY"))
     save_json(OUT_P, data)
 
@@ -767,30 +691,12 @@ def main():
                 else:
                     lines.append(f"  {i['text']}")
             lines.append("")
-        lines += ["Semnalele trec prin filtre: interval mai mare, ADX, volum, CMF, preț întins și piața generală.",
+        lines += ["Semnalele trec prin filtre: confirmare pe intervalul mai mare, ADX și volum.",
                   "Semnalele aplică regulile tale pe lumânări Yahoo Finance (acțiuni) și Binance (cripto). Nu sunt recomandări.", app]
         subj = "Radar: " + ", ".join(f"{n['tk']}" for n in news[:6]) + (" și altele" if len(news) > 6 else "")
         send_mail(subj, "\n".join(lines))
     else:
         print("Nimic nou.")
-    # email doar când apar simboluri NOI fără date, nu la fiecare rulare
-    bad = sorted(e["tk"] for e in errors)
-    new_bad = sorted(set(bad) - set(state.get("err_keys", [])))
-    if new_bad and not first:
-        try:
-            send_mail("Radar: probleme cu datele",
-                      "Robotul nu a primit date pentru: " + ", ".join(new_bad) + ".\n\n"
-                      + "\n".join(f"{e['tk']}: {e['err']}" for e in errors if e["tk"] in new_bad)
-                      + "\n\nCelelalte simboluri merg normal. Dacă problema persistă o zi, simbolul poate fi greșit sau scos de pe bursă.\n" + app)
-        except Exception:
-            traceback.print_exc()
-    state["err_keys"] = bad
-    try:
-        import news as news_feed
-        news_feed.run([(x["mk"], x["tk"]) for x in out], {x["key"]: x["name"] for x in out})
-    except Exception:
-        print("Știrile nu s-au putut actualiza (semnalele nu sunt afectate):")
-        traceback.print_exc()
     state["init"] = True
     state["last_run"] = stamp.isoformat(timespec="minutes")
     save_json(STATE_P, state)

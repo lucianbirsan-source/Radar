@@ -1,5 +1,5 @@
 // Radar: funcționează și offline, cu ultimele date descărcate.
-const C = 'radar-v8';
+const C = 'radar-v3';
 const SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(C).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
