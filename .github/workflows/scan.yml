@@ -4,15 +4,11 @@
 "permissions": {"contents": "write"},
 "concurrency": {"group": "radar", "cancel-in-progress": false},
 "jobs": {"scan": {"runs-on": "ubuntu-latest", "timeout-minutes": 25, "steps": [
-{"uses": "actions/checkout@v4"},
+{"uses": "actions/checkout@v4", "with": {"fetch-depth": 50}},
 {"uses": "actions/setup-python@v5", "with": {"python-version": "3.12", "cache": "pip", "cache-dependency-path": "radar/requirements.txt"}},
-{"name": "Actualizare", "run": "if [ -f radar/bundle.b64 ]; then python3 -c \"import base64,zipfile,io;zipfile.ZipFile(io.BytesIO(base64.b64decode(''.join(open('radar/bundle.b64').read().split())))).extractall('.')\" && rm radar/bundle.b64 && echo 'Actualizare instalata'; fi"},
+{"name": "Actualizare", "run": "python3 - <<'PY'\nimport subprocess, re, base64, zipfile, io, os, hashlib, glob\ndone_p = 'radar/applied.txt'\ndone = set(open(done_p).read().split()) if os.path.exists(done_p) else set()\ncands = []\nfor f in glob.glob('radar/bundle*') + glob.glob('bundle*'):\n    try:\n        cands.append(open(f).read())\n    except Exception:\n        pass\ncands += re.findall(r'UEsDB[A-Za-z0-9+/=\\s]{1000,}', subprocess.run(['git', 'log', '-n', '50', '--format=%B'], capture_output=True, text=True).stdout)\nfor c in cands:\n    b = ''.join(c.split())\n    if not b.startswith('UEsDB'):\n        continue\n    h = hashlib.sha1(b.encode()).hexdigest()\n    if h in done:\n        continue\n    try:\n        zipfile.ZipFile(io.BytesIO(base64.b64decode(b))).extractall('.')\n        open(done_p, 'a').write(h + '\\n')\n        print('Actualizare instalata', h)\n        break\n    except Exception as e:\n        print('Pachet invalid:', e)\nfor f in glob.glob('radar/bundle*') + glob.glob('bundle*') + ['radar/x', 'docs/x', 'tradingview/x']:\n    if os.path.exists(f):\n        os.remove(f)\nPY"},
 {"run": "pip install -r radar/requirements.txt"},
-{"name": "Scaneaza", "run": "python radar/scan.py", "env": {
-"GMAIL_USER": "${{ secrets.GMAIL_USER }}",
-"GMAIL_APP_PASSWORD": "${{ secrets.GMAIL_APP_PASSWORD }}",
-"ALERT_TO": "${{ secrets.ALERT_TO }}",
-"APP_URL": "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"}},
-{"name": "Salveaza", "run": "git config user.name radar-bot; git config user.email radar-bot@users.noreply.github.com; git add -A docs radar; if git diff --cached --quiet; then exit 0; fi; git commit -m 'Radar: actualizare'; for i in 1 2 3; do git pull --rebase && git push && break; sleep 5; done"}
+{"name": "Scaneaza", "run": "python radar/scan.py", "env": {"GMAIL_USER": "${{ secrets.GMAIL_USER }}", "GMAIL_APP_PASSWORD": "${{ secrets.GMAIL_APP_PASSWORD }}", "ALERT_TO": "${{ secrets.ALERT_TO }}", "APP_URL": "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"}},
+{"name": "Salveaza", "run": "git config user.name radar-bot; git config user.email radar-bot@users.noreply.github.com; git add -A; if git diff --cached --quiet; then exit 0; fi; git commit -m 'Radar: actualizare'; for i in 1 2 3; do git pull --rebase && git push && break; sleep 5; done"}
 ]}}
 }
