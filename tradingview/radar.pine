@@ -1,0 +1,39 @@
+//@version=6
+indicator("Radar Confluență EMA + RSI", overlay=true)
+lenR = input.int(14, "Lungime RSI")
+lb   = input.int(5, "Pivot: bare stânga/dreapta")
+e50  = ta.ema(close, 50)
+e100 = ta.ema(close, 100)
+e200 = ta.ema(close, 200)
+plot(e50,  "EMA 50",  color.blue)
+plot(e100, "EMA 100", color.orange)
+plot(e200, "EMA 200", color.red, 2)
+r  = ta.rsi(close, lenR)
+pl = ta.pivotlow(r, lb, lb)
+ph = ta.pivothigh(r, lb, lb)
+var float plR = na
+var float plP = na
+var float phR = na
+var float phP = na
+bool bullDiv = false
+bool bearDiv = false
+if not na(pl)
+    bullDiv := not na(plR) and low[lb] < plP and pl > plR
+    plR := pl
+    plP := low[lb]
+if not na(ph)
+    bearDiv := not na(phR) and high[lb] > phP and ph < phR
+    phR := ph
+    phP := high[lb]
+trend = close > e200 and e50 > e200 ? 1 : close < e200 and e50 < e200 ? -1 : 0
+rs = r < 30 ? 1 : (r < 40 and trend == 1) ? 1 : r > 70 ? -1 : (r > 60 and trend == -1) ? -1 : 0
+dv = bullDiv ? 1 : bearDiv ? -1 : 0
+score = trend + rs + dv
+buy  = score >= 2 and score[1] < 2
+sell = score <= -2 and score[1] > -2
+plotshape(buy,  "Cumpărare", shape.triangleup,   location.belowbar, color.green, size = size.small)
+plotshape(sell, "Vânzare",   shape.triangledown, location.abovebar, color.red,   size = size.small)
+alertcondition(buy,     "Radar: cumpărare",          "{{ticker}} {{interval}}: confluență de cumpărare la {{close}}")
+alertcondition(sell,    "Radar: vânzare",            "{{ticker}} {{interval}}: confluență de vânzare la {{close}}")
+alertcondition(bullDiv, "Radar: divergență bullish", "{{ticker}} {{interval}}: divergență RSI bullish")
+alertcondition(bearDiv, "Radar: divergență bearish", "{{ticker}} {{interval}}: divergență RSI bearish")
