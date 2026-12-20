@@ -115,6 +115,23 @@ th{color:var(--g);font-weight:700;font-size:12px}td:first-child,th:first-child{t
 </section>
 
 <style>
+.nw{display:block;text-decoration:none;color:inherit;padding:12px 0;border-bottom:1px solid var(--line)}
+.nw:last-child{border-bottom:0}
+.nw b{display:block;font-size:16px;line-height:1.35;font-weight:700}
+.nw span{display:block;font-size:13px;color:var(--g);margin-top:4px}
+.nw em{font-style:normal;font-size:11px;font-weight:800;border:1px solid var(--line);border-radius:6px;padding:0 5px;margin-left:6px;color:var(--g)}
+.nw .tag{font-weight:800;color:var(--acc)}
+.nh{font-size:18px;margin:4px 0 2px}
+.nws{margin-top:14px}.nws h4{margin:0 0 2px;font-size:14px;color:var(--g)}
+</style>
+<section id="p-nws" hidden>
+<h2 class="ph">Știri</h2>
+<p class="muted small" id="nst">Se încarcă…</p>
+<div class="chips" id="nflt"></div>
+<div id="nlist"></div>
+</section>
+
+<style>
 .set h3{font-size:18px;margin-bottom:6px}.set p,.set li{font-size:15px}.set ol,.set ul{padding-left:20px;margin:6px 0}
 .err{color:var(--red);font-size:14px}
 </style>
@@ -138,8 +155,8 @@ th{color:var(--g);font-weight:700;font-size:12px}td:first-child,th:first-child{t
 </main>
 
 <style>
-nav{position:fixed;left:0;right:0;bottom:0;z-index:6;background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
-nav button{background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:13px;font-weight:700;color:var(--g);min-height:54px}
+nav{position:fixed;left:0;right:0;bottom:0;z-index:6;background:color-mix(in srgb,var(--card) 92%,transparent);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding:6px 2px calc(6px + env(safe-area-inset-bottom))}
+nav button{background:none;border:0;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:12px;padding:0 2px;font-weight:700;color:var(--g);min-height:54px}
 nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 nav button[aria-selected=true]{color:var(--acc)}
 @media(min-width:900px){nav{left:50%;right:auto;transform:translateX(-50%);width:480px;bottom:14px;border:1px solid var(--line);border-radius:22px;padding:6px}}
@@ -147,6 +164,7 @@ nav button[aria-selected=true]{color:var(--acc)}
 <nav role="tablist" aria-label="Secțiuni">
 <button role="tab" data-tab="sig" aria-selected="true"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-8M15 8h5v5"/></svg>Semnale</button>
 <button role="tab" data-tab="fun" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M12 3l8.5 6.2-3.2 9.8H6.7L3.5 9.2z"/></svg>Fundamental</button>
+<button role="tab" data-tab="nws" aria-selected="false"><svg viewBox="0 0 24 24"><path d="M4 5h13v14H6a2 2 0 01-2-2zM17 9h3v8a2 2 0 01-2 2M8 9h5M8 13h5"/></svg>Știri</button>
 <button role="tab" data-tab="log" aria-selected="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Istoric</button>
 <button role="tab" data-tab="set" aria-selected="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>Setări</button>
 </nav>
@@ -165,7 +183,7 @@ const DIM=[['val','Valoare'],['fut','Viitor'],['past','Trecut'],['hea','Sănăta
 const pill=s=>`<span class="pill ${s||''}">${s?SIG[s]:'–'}</span>`;
 const tv=x=>'https://www.tradingview.com/chart/?symbol='+encodeURIComponent(x.mk==='ro'?'BVB:'+x.tk:x.mk==='cr'?'BINANCE:'+x.tk+'USDT':x.tk);
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
-let D=null,flt=LS.get('radar-flt','all'),tab=LS.get('radar-tab','sig'),open=new Set();
+let N=null,nflt=LS.get('radar-nflt','all'),D=null,flt=LS.get('radar-flt','all'),tab=LS.get('radar-tab','sig'),open=new Set();
 const ago=t=>{const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?`acum ${s} s`:s<3600?`acum ${Math.round(s/60)} min`:new Date(t).toLocaleTimeString('ro-RO',{hour:'2-digit',minute:'2-digit'})};
 
 /* ---------- indicatori: aceleași formule ca robotul și TradingView ---------- */
@@ -265,7 +283,7 @@ function flake(sc,total,R=44){const pt=(i,r)=>{const a=-Math.PI/2+i*2*Math.PI/5;
  const h=Math.round(Math.min(1,total/30)*130);
  return`<svg viewBox="-60 -55 120 110" aria-hidden="true">${g}<path d="${d}Z" fill="hsl(${h} 75% 45%)" fill-opacity=".6" stroke="hsl(${h} 80% 38%)" stroke-width="1.5"/><text x="0" y="6" text-anchor="middle" fill="currentColor" font-size="17" font-weight="800">${nf(total,0)}</text></svg>`}
 
-function setTab(t){tab=t;LS.set('radar-tab',t);$$('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));for(const k of['sig','fun','log','set'])$('#p-'+k).hidden=k!==t;window.scrollTo(0,0)}
+function setTab(t){tab=t;LS.set('radar-tab',t);$$('nav button').forEach(b=>b.setAttribute('aria-selected',b.dataset.tab===t));for(const k of['sig','fun','nws','log','set'])$('#p-'+k).hidden=k!==t;window.scrollTo(0,0)}
 
 function renderLv(){
  const us=(D?.items||[]).filter(x=>x.mk==='us'),u=tdUse();
@@ -289,7 +307,7 @@ function renderSig(soft){
    const rel=e=>e?`<span class="${t.close>=e?'up':'dn'}">${t.close>=e?'+':''}${nf((t.close/e-1)*100,1)}%</span>`:'–';
    return`<tr><td>${TFL[k]}</td><td>${rel(t.ema50)}</td><td>${rel(t.ema100)}</td><td>${rel(t.ema200)}</td><td class="${t.rsi<30?'up':t.rsi>70?'dn':''}">${nf(t.rsi,1)}</td><td>${t.div==='bullish'?'<span class="up">bullish</span>':t.div==='bearish'?'<span class="dn">bearish</span>':'–'}</td></tr>`}).join('')}</table></div>
 <p class="small muted">Prețul față de fiecare medie, în procente.${x.cur?' Prețuri în '+esc(x.cur)+'.':''}${x.mk==='cr'?' Lumânări Binance, perechea '+esc(x.tk)+'USDT.':x.mk==='us'?(tdKey?' Cât timp cardul e deschis, se reîmprospătează live la 2 minute.':' Pentru live, adaugă cheia Twelve Data în Setări.'):' BVB: date întârziate.'}</p>
-<div class="row"><a class="btn" href="${tv(x)}" target="_blank" rel="noopener">Grafic în TradingView</a></div></div></div>`}).join(''):'<div class="card empty"><p class="muted">Nimic în acest filtru.</p></div>'}
+${symNews(x.key)}<div class="row"><a class="btn" href="${tv(x)}" target="_blank" rel="noopener">Grafic în TradingView</a></div></div></div>`}).join(''):'<div class="card empty"><p class="muted">Nimic în acest filtru.</p></div>'}
 
 function renderFun(){
  const it=(D?.items||[]).filter(x=>x.fund);
@@ -305,22 +323,41 @@ function renderLog(){
  let last='';$('#log').innerHTML=L.map(x=>{const dt=new Date(x.t),day=dt.toLocaleDateString('ro-RO',{weekday:'long',day:'numeric',month:'long'});const h=day!==last?`<p class="lgd">${esc(day)}</p>`:'';last=day;
   return h+`<div class="lg"><time>${dt.toLocaleTimeString('ro-RO',{hour:'2-digit',minute:'2-digit'})}</time><div><b>${esc(x.tk)}</b> <span class="muted small">${MKL[x.mk]||''}${x.tf?' · '+TFL[x.tf]:''}</span><br><span class="small">${esc(x.text||'')}</span></div>${x.sig?pill(x.sig):'<span class="pill sell">Preț</span>'}</div>`}).join('')}
 
+const nago=t=>{if(!t)return'';const m=Math.max(0,Math.round((Date.now()-t*1000)/60000));return m<60?`acum ${m} min`:m<1440?`acum ${Math.round(m/60)} h`:new Date(t*1000).toLocaleDateString('ro-RO',{day:'numeric',month:'short'})};
+const nrow=(x,tag)=>`<a class="nw" href="${esc(x.url)}" target="_blank" rel="noopener"><b>${esc(x.t)}${x.tr?'':'<em>EN</em>'}</b><span>${tag?`<span class="tag" style="display:inline;margin:0">${esc(tag)}</span> · `:''}${esc(x.src)}${x.ts?' · '+nago(x.ts):''}</span></a>`;
+function renderNews(){
+ if(!N){$('#nst').textContent=D?'Știrile apar după următoarea rulare a robotului.':'Fără conexiune.';$('#nflt').innerHTML='';$('#nlist').innerHTML='';return}
+ const q=N.quota||{};$('#nst').textContent=`Actualizate ${new Date(N.generated).toLocaleString('ro-RO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}. Traduse automat; apasă pe o știre ca s-o deschizi în original.`+(q.stop?' Traducerile de azi s-au terminat, știrile noi rămân în engleză până mâine.':'');
+ const F=[['all','Toate'],['mkt','Piață'],['ro','BVB'],['us','SUA'],['cr','Cripto']];
+ $('#nflt').innerHTML=F.map(([k,l])=>`<button type="button" data-nf="${k}" aria-pressed="${nflt===k}">${l}</button>`).join('');
+ const items=D?.items||[],nm=Object.fromEntries(items.map(x=>[x.key,x]));let h='';
+ if(nflt==='all'){const all=[];for(const s of N.sections||[])for(const x of s.items)all.push([x,s.title]);
+  for(const[k,v]of Object.entries(N.symbols||{}))for(const x of v)all.push([x,k.split('-').slice(1).join('-')]);
+  const seen=new Set();all.sort((a,b)=>(b[0].ts||0)-(a[0].ts||0));
+  h=`<div class="card">${all.filter(([x])=>!seen.has(x.url)&&seen.add(x.url)).slice(0,80).map(([x,t])=>nrow(x,t)).join('')||'<p class="muted">Nicio știre.</p>'}</div>`}
+ else if(nflt==='mkt')h=(N.sections||[]).map(s=>`<div class="card"><h3 class="nh">${esc(s.title)}</h3>${s.items.map(x=>nrow(x)).join('')||'<p class="muted small">Nicio știre recentă.</p>'}</div>`).join('');
+ else h=Object.entries(N.symbols||{}).filter(([k])=>k.startsWith(nflt+'-')).map(([k,v])=>{const x=nm[k];return`<div class="card"><h3 class="nh">${esc(k.split('-').slice(1).join('-'))} <small class="muted" style="font-size:13px">${esc(x?.name||'')}</small></h3>${v.map(n=>nrow(n)).join('')||'<p class="muted small">Nicio știre în ultima săptămână.</p>'}</div>`}).join('')||'<div class="card empty"><p class="muted">Nimic în acest filtru.</p></div>';
+ $('#nlist').innerHTML=h}
+const symNews=k=>{const v=N?.symbols?.[k];return v&&v.length?`<div class="nws"><h4>Ultimele știri</h4>${v.slice(0,3).map(x=>nrow(x)).join('')}</div>`:''};
+
 function renderSet(){
  const r=D?.repo;
  $('#stat').innerHTML=`<h3>Stare</h3><p>${D?.generated?'Ultima rulare a robotului: <b>'+esc(new Date(D.generated).toLocaleString('ro-RO',{dateStyle:'medium',timeStyle:'short'}))+'</b>':'Robotul nu a rulat încă.'}</p><p class="small muted">${(D?.items||[]).length} simboluri urmărite. Robotul rulează la 15 minute.</p>${(D?.errors||[]).length?`<p class="err">Fără date pentru: ${D.errors.map(e=>esc(e.tk)).join(', ')}. Verifică simbolul.</p>`:''}`;
  $('#gh').innerHTML=r&&/^[\w.-]+\/[\w.-]+$/.test(r)?`<a class="btn" href="https://github.com/${esc(r)}/edit/main/config.json" target="_blank" rel="noopener">Editează lista</a><a class="btn" href="https://github.com/${esc(r)}/actions/workflows/scan.yml" target="_blank" rel="noopener">Rulează acum</a>`:'<p class="small muted">Linkurile apar după prima rulare.</p>';
  const u=tdUse();$('#tdst').textContent=tdKey?`Cheie salvată pe acest telefon. Folosite azi: ${u.n} din 800 de cereri.`:'Nicio cheie salvată.'}
 
-function render(soft){renderSig(soft);if(!soft){renderFun();renderLog();renderSet()}
+function render(soft){renderSig(soft);if(!soft){renderFun();renderNews();renderLog();renderSet()}
  $('#upd').textContent=D?.generated?'Robot '+new Date(D.generated).toLocaleString('ro-RO',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):D?'Așteaptă prima rulare':'Offline'}
 
 async function load(){$('#upd').textContent='Se încarcă…';
  try{const r=await fetch('data.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;D=await r.json();LS.set('radar-data',D)}catch{D=LS.get('radar-data',null)}
+ try{const r=await fetch('news.json?t='+Date.now(),{cache:'no-store'});if(!r.ok)throw 0;N=await r.json();LS.set('radar-news',N)}catch{N=LS.get('radar-news',null)}
  tdRestore();render();if(!ws||ws.readyState>1)crStart()}
 
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
  if(b.dataset.tab)setTab(b.dataset.tab);
  else if(b.dataset.f){flt=b.dataset.f;LS.set('radar-flt',flt);renderSig()}
+ else if(b.dataset.nf){nflt=b.dataset.nf;LS.set('radar-nflt',nflt);renderNews();window.scrollTo(0,0)}
  else if(b.dataset.k){const k=b.dataset.k;open.has(k)?open.delete(k):open.add(k);b.parentElement.classList.toggle('open');b.setAttribute('aria-expanded',open.has(k));
   const x=(D?.items||[]).find(i=>i.key===k);if(open.has(k)&&x?.mk==='us'&&tdKey&&(!LIVE[k]||Date.now()-LIVE[k].at>120000))tdQueue([x])}});
 $('#tdf').addEventListener('submit',e=>{e.preventDefault();const v=$('#tdk').value.trim();tdKey=v;LS.set('radar-td',v);$('#tdk').value='';tdMsg='';renderSet();renderLv();

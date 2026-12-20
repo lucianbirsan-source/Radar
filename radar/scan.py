@@ -697,6 +697,12 @@ def main():
         send_mail(subj, "\n".join(lines))
     else:
         print("Nimic nou.")
+    try:
+        import news as news_feed
+        news_feed.run([(x["mk"], x["tk"]) for x in out], {x["key"]: x["name"] for x in out})
+    except Exception:
+        print("Știrile nu s-au putut actualiza (semnalele nu sunt afectate):")
+        traceback.print_exc()
     state["init"] = True
     state["last_run"] = stamp.isoformat(timespec="minutes")
     save_json(STATE_P, state)
