@@ -1,0 +1,575 @@
+#!/usr/bin/env python3
+"""Radar — scanerul care rulează pe GitHub Actions.
+
+Citește lista din config.json, descarcă lumânări reale (Yahoo Finance),
+calculează EMA 50/100/200, RSI 14 și divergențele pe 1H, 4H, zi și lună,
+plus un scor fundamental pentru acțiuni. Scrie docs/data.json pentru
+aplicație și trimite email din Gmail doar când apare un semnal nou.
+"""
+import json
+import math
+import os
+import smtplib
+import ssl
+import sys
+import time
+import traceback
+from datetime import datetime, timezone
+from email.mime.text import MIMEText
+from email.utils import formataddr
+from zoneinfo import ZoneInfo
+
+import numpy as np
+import pandas as pd
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CFG_P = os.path.join(ROOT, "config.json")
+STATE_P = os.path.join(ROOT, "radar", "state.json")
+OUT_P = os.path.join(ROOT, "docs", "data.json")
+TZ = ZoneInfo("Europe/Bucharest")
+
+TFS = ["1H", "4H", "1D", "1M"]
+TFN = {"1H": "1 oră", "4H": "4 ore", "1D": "zi", "1M": "lună"}
+SIGN = {"buy": "CUMPĂRARE", "sell": "VÂNZARE", "neutral": "neutru"}
+MK = {
+    "ro": dict(label="BVB", cur="RON", r=12.0, gt=3.0, rf=7.0),
+    "us": dict(label="SUA", cur="USD", r=9.0, gt=2.5, rf=4.5),
+    "cr": dict(label="Cripto", cur="USD"),
+}
+# stablecoin-uri și tokenuri „împachetate” care dublează alte monede
+SKIP = {"USDT", "USDC", "DAI", "USDE", "FDUSD", "TUSD", "USDD", "PYUSD", "USDS", "BUSD", "USD1",
+        "RLUSD", "USDTB", "USDF", "GHO", "FRAX", "USDG", "XAUT", "PAXG", "WBTC", "STETH", "WSTETH",
+        "WETH", "WEETH", "CBBTC", "WBETH", "BSC-USD", "SUSDS", "SUSDE", "BUIDL", "USDX", "EURC"}
+
+
+# ---------------------------------------------------------------- utilitare
+def num(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return None if math.isnan(v) or math.isinf(v) else v
+
+
+def rnd(x, d=4):
+    v = num(x)
+    return None if v is None else round(v, d)
+
+
+def pct(x):
+    v = num(x)
+    return None if v is None else v * 100
+
+
+def clamp(v, a, b):
+    return max(a, min(b, v))
+
+
+def fmt(v, d=2):
+    if v is None:
+        return "–"
+    s = f"{v:,.{d}f}".replace(",", " ").replace(".", ",")
+    return s.rstrip("0").rstrip(",") if "," in s else s
+
+
+def load_json(p, default):
+    try:
+        with open(p, encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return default
+
+
+def save_json(p, obj):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+
+
+# ---------------------------------------------------------------- surse de date
+def ysym(mk, tk):
+    if mk == "ro":
+        return tk + ".RO"
+    if mk == "cr":
+        return tk + "-USD"
+    return tk.replace(".", "-")
+
+
+def yahoo_hist(sym, period, interval):
+    import yfinance as yf
+    for attempt in range(3):
+        try:
+            df = yf.Ticker(sym).history(period=period, interval=interval, auto_adjust=True)
+            if df is not None and len(df):
+                return df[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
+        except Exception as e:  # rețea, limitare Yahoo
+            print(f"  {sym} {interval}: {e}")
+        time.sleep(2 + attempt * 4)
+    return None
+
+
+def yahoo_fund(sym):
+    import yfinance as yf
+    t = yf.Ticker(sym)
+    info, div, inc = {}, None, None
+    try:
+        info = t.info or {}
+    except Exception as e:
+        print(f"  {sym} info: {e}")
+    try:
+        div = t.dividends
+    except Exception:
+        pass
+    try:
+        inc = t.income_stmt
+    except Exception:
+        pass
+    return info, div, inc
+
+
+def coingecko_top(n=5):
+    import requests
+    r = requests.get("https://api.coingecko.com/api/v3/coins/markets",
+                     params=dict(vs_currency="usd", order="market_cap_desc", per_page=40, page=1),
+                     headers={"accept": "application/json"}, timeout=25)
+    r.raise_for_status()
+    out = []
+    for c in r.json():
+        s = str(c.get("symbol", "")).upper()
+        p = num(c.get("current_price"))
+        if s in SKIP or (p and 0.97 < p < 1.03):
+            continue
+        out.append(dict(tk=s, name=c.get("name") or s))
+        if len(out) == n:
+            break
+    return out
+
+
+# testele înlocuiesc aceste trei funcții
+FETCH, FUND, TOP = yahoo_hist, yahoo_fund, coingecko_top
+
+
+# ---------------------------------------------------------------- indicatori
+def ema(s, n):
+    return s.ewm(span=n, adjust=False).mean()
+
+
+def rma(x, n):
+    """Media Wilder (ca ta.rma din TradingView): pornește cu media simplă a primelor n valori."""
+    x = np.asarray(x, dtype=float)
+    out = np.full(len(x), np.nan)
+    ok = np.where(~np.isnan(x))[0]
+    if len(ok) == 0 or len(x) - ok[0] < n:
+        return out
+    s = ok[0]
+    out[s + n - 1] = x[s:s + n].mean()
+    for i in range(s + n, len(x)):
+        out[i] = (out[i - 1] * (n - 1) + x[i]) / n
+    return out
+
+
+def rsi(s, n=14):
+    d = s.diff().values
+    au = rma(np.where(np.isnan(d), np.nan, np.maximum(d, 0)), n)
+    ad = rma(np.where(np.isnan(d), np.nan, np.maximum(-d, 0)), n)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.where(ad == 0, 100.0, 100 - 100 / (1 + au / ad))
+    r[np.isnan(au)] = np.nan
+    return pd.Series(r, index=s.index)
+
+
+def resample(df, rule):
+    if df is None or not len(df):
+        return None
+    return df.resample(rule, origin="start_day").agg(
+        {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
+    ).dropna(subset=["Close"])
+
+
+def divergence(df, r, lb=5, fresh=8):
+    """Ultima divergență RSI regulată, confirmată de pivoți (ca indicatorul Pine).
+    Raportată doar dacă pivotul a fost confirmat în ultimele `fresh` bare."""
+    rv, lo, hi = r.values, df["Low"].values, df["High"].values
+    n = len(rv)
+    pl, ph = [], []
+    for i in range(lb, n - lb):
+        w = rv[i - lb:i + lb + 1]
+        if np.isnan(w).any():
+            continue
+        if rv[i] == w.min():
+            pl.append(i)
+        if rv[i] == w.max():
+            ph.append(i)
+    bull = bear = None
+    if len(pl) >= 2:
+        a, b = pl[-2], pl[-1]
+        if lo[b] < lo[a] and rv[b] > rv[a] and b + lb >= n - 1 - fresh:
+            bull = b
+    if len(ph) >= 2:
+        a, b = ph[-2], ph[-1]
+        if hi[b] > hi[a] and rv[b] < rv[a] and b + lb >= n - 1 - fresh:
+            bear = b
+    if bull is not None and (bear is None or bull > bear):
+        return "bullish"
+    if bear is not None:
+        return "bearish"
+    return "none"
+
+
+def signal(d):
+    c, e50, e200, r = d["close"], d["ema50"], d["ema200"], d["rsi"]
+    tr = None if None in (c, e50, e200) else (1 if c > e200 and e50 > e200 else -1 if c < e200 and e50 < e200 else 0)
+    rs = None if r is None else (1 if r < 30 or (r < 40 and tr == 1) else -1 if r > 70 or (r > 60 and tr == -1) else 0)
+    dv = {"bullish": 1, "bearish": -1}.get(d["div"], 0)
+    if tr is None and rs is None:
+        return dict(tr=None, rs=None, dv=dv, score=None, sig=None)
+    s = (tr or 0) + (rs or 0) + dv
+    return dict(tr=tr, rs=rs, dv=dv, score=s, sig="buy" if s >= 2 else "sell" if s <= -2 else "neutral")
+
+
+def analyze_tf(df):
+    if df is None or len(df) < 30:
+        return None
+    c = df["Close"]
+    r = rsi(c)
+    d = dict(
+        close=rnd(c.iloc[-1], 6),
+        ema50=rnd(ema(c, 50).iloc[-1], 6) if len(c) >= 50 else None,
+        ema100=rnd(ema(c, 100).iloc[-1], 6) if len(c) >= 100 else None,
+        ema200=rnd(ema(c, 200).iloc[-1], 6) if len(c) >= 200 else None,
+        rsi=rnd(r.iloc[-1], 2),
+        div=divergence(df, r),
+        bars=int(len(df)),
+        t=df.index[-1].isoformat(),
+    )
+    d.update(signal(d))
+    return d
+
+
+def reason(d):
+    if not d:
+        return ""
+    p = []
+    if d["tr"] == 1:
+        p.append("preț și EMA 50 peste EMA 200")
+    elif d["tr"] == -1:
+        p.append("preț și EMA 50 sub EMA 200")
+    if d["rsi"] is not None:
+        p.append(f"RSI {fmt(d['rsi'], 1)}")
+    if d["div"] in ("bullish", "bearish"):
+        p.append(f"divergență {d['div']}")
+    return ", ".join(p)
+
+
+# ---------------------------------------------------------------- fundamental
+def dcf(base, g1, r, gt):
+    if not base or base <= 0 or r <= gt:
+        return None
+    r, gt, g1 = r / 100, gt / 100, g1 / 100
+    v, c = 0.0, base
+    for y in range(1, 11):
+        g = g1 if y <= 5 else g1 + (gt - g1) * (y - 5) / 5
+        c *= 1 + g
+        v += c / (1 + r) ** y
+    return v + c * (1 + gt) / (r - gt) / (1 + r) ** 10
+
+
+def cagr(a, b, years):
+    a, b = num(a), num(b)
+    if not a or not b or a <= 0 or b <= 0 or years <= 0:
+        return None
+    return ((b / a) ** (1 / years) - 1) * 100
+
+
+def fundamentals(mk, tk, price):
+    info, div, inc = FUND(ysym(mk, tk))
+    g = lambda k: num(info.get(k))
+    d = dict(
+        name=info.get("longName") or info.get("shortName"), sector=info.get("sector"),
+        currency=info.get("currency"), pe=g("trailingPE"), pb=g("priceToBook"), target=g("targetMeanPrice"),
+        eps=g("trailingEps"), roe=pct(g("returnOnEquity")), margin=pct(g("profitMargins")),
+        revG=pct(g("revenueGrowth")), epsG=pct(g("earningsGrowth")), de=g("debtToEquity"),
+        cr=g("currentRatio"), payout=pct(g("payoutRatio")),
+        fin=(info.get("sector") == "Financial Services"),
+    )
+    fcf, sh, debt, cash, ebitda = g("freeCashflow"), g("sharesOutstanding"), g("totalDebt"), g("totalCash"), g("ebitda")
+    d["fcfps"] = fcf / sh if fcf is not None and sh else None
+    d["ndEbitda"] = (debt - (cash or 0)) / ebitda if debt is not None and ebitda and ebitda > 0 else None
+    # dividende din istoricul plăților
+    d["divY"], d["streak"], d["divG5"] = None, None, None
+    try:
+        if div is not None and len(div):
+            div = div.copy()
+            div.index = pd.to_datetime(div.index, utc=True)
+            now = pd.Timestamp.now(tz="UTC")
+            last12 = float(div[div.index > now - pd.Timedelta(days=365)].sum())
+            d["divY"] = last12 / price * 100 if price else None
+            years = div.groupby(div.index.year).sum()
+            cy = now.year
+            y = max(years.index)
+            streak = 0
+            if y >= cy - 1:
+                while y in years.index and years[y] > 0:
+                    streak += 1
+                    y -= 1
+            d["streak"] = streak
+            full = years[years.index < cy]
+            if len(full) and (cy - 1) in full.index and (cy - 6) in full.index:
+                d["divG5"] = cagr(full[cy - 6], full[cy - 1], 5)
+        elif div is not None:
+            d["divY"], d["streak"] = 0.0, 0
+    except Exception:
+        pass
+    # trecut, din situațiile anuale
+    d["rev3"] = d["ni3"] = d["mPrev"] = d["cov"] = None
+    try:
+        if inc is not None and len(inc.columns):
+            rev = inc.loc["Total Revenue"].dropna().sort_index() if "Total Revenue" in inc.index else None
+            ni = inc.loc["Net Income"].dropna().sort_index() if "Net Income" in inc.index else None
+            if rev is not None and len(rev) >= 3:
+                d["rev3"] = cagr(rev.iloc[0], rev.iloc[-1], len(rev) - 1)
+            if ni is not None and len(ni) >= 3:
+                d["ni3"] = cagr(ni.iloc[0], ni.iloc[-1], len(ni) - 1)
+            if rev is not None and ni is not None and len(rev) >= 2 and len(ni) >= 2:
+                d["mPrev"] = float(ni.iloc[-2]) / float(rev.iloc[-2]) * 100 if rev.iloc[-2] else None
+                d["mNow"] = float(ni.iloc[-1]) / float(rev.iloc[-1]) * 100 if rev.iloc[-1] else None
+            if "EBIT" in inc.index and "Interest Expense" in inc.index:
+                e, ie = num(inc.loc["EBIT"].iloc[0]), num(inc.loc["Interest Expense"].iloc[0])
+                if e is not None and ie:
+                    d["cov"] = e / abs(ie)
+    except Exception:
+        pass
+    return d
+
+
+def score(d, mk, price):
+    m = MK[mk]
+    growth = d.get("ni3") if d.get("ni3") is not None else d.get("epsG") if d.get("epsG") is not None else d.get("revG")
+    g1 = round(clamp(growth if growth is not None else 5, -10, 25) * 2) / 2
+    base = d["eps"] if d["fin"] or not (d["fcfps"] and d["fcfps"] > 0) else d["fcfps"]
+    fv = dcf(base, g1, m["r"], m["gt"])
+    disc = (fv - price) / fv * 100 if fv and price else None
+    peg = d["pe"] / growth if d["pe"] and d["pe"] > 0 and growth and growth > 0 else None
+    up = (d["target"] / price - 1) * 100 if d["target"] and price else None
+    margin_now = d.get("mNow") if d.get("mNow") is not None else d["margin"]
+
+    def c(label, v, test, shown):
+        return [label, shown, None if v is None else bool(test(v))]
+
+    P = lambda v: "–" if v is None else fmt(v, 1) + "%"
+    X = lambda v: "–" if v is None else fmt(v, 2) + "x"
+    NA = lambda t: [t, "n/a la financiare", None]
+    C = {
+        "val": [c("Preț sub valoarea justă DCF", disc, lambda v: v > 0, P(disc)),
+                c("Discount de peste 20%", disc, lambda v: v > 20, P(disc)),
+                c("P/E sub 15", d["pe"], lambda v: 0 < v < 15, fmt(d["pe"], 1)),
+                c("P/B sub 1,5", d["pb"], lambda v: 0 < v < 1.5, fmt(d["pb"], 2)),
+                c("PEG sub 1", peg, lambda v: v < 1, fmt(peg, 2)),
+                c("Potențial peste 10% la ținta analiștilor", up, lambda v: v > 10, P(up))],
+        "fut": [c(f"Creștere profit peste dobânda fără risc ({fmt(m['rf'], 1)}%)", d["epsG"], lambda v: v > m["rf"], P(d["epsG"])),
+                c("Creștere profit peste 10%", d["epsG"], lambda v: v > 10, P(d["epsG"])),
+                c("Creștere profit peste 20%", d["epsG"], lambda v: v > 20, P(d["epsG"])),
+                c("Creștere venituri peste 5%", d["revG"], lambda v: v > 5, P(d["revG"])),
+                c("Creștere venituri peste 15%", d["revG"], lambda v: v > 15, P(d["revG"])),
+                c("ROE peste 20%", d["roe"], lambda v: v > 20, P(d["roe"]))],
+        "past": [c("Profit net în creștere (ani raportați)", d["ni3"], lambda v: v > 0, P(d["ni3"])),
+                 c("Profit net peste 10%/an", d["ni3"], lambda v: v > 10, P(d["ni3"])),
+                 c("Venituri peste 5%/an", d["rev3"], lambda v: v > 5, P(d["rev3"])),
+                 c("Marjă netă în creștere", None if margin_now is None or d["mPrev"] is None else margin_now - d["mPrev"],
+                   lambda v: v > 0, f"{P(margin_now)} vs {P(d['mPrev'])}"),
+                 c("ROE peste 15%", d["roe"], lambda v: v > 15, P(d["roe"])),
+                 c("Marjă netă peste 10%", margin_now, lambda v: v > 10, P(margin_now))],
+        "hea": ([NA("Lichiditate curentă peste 1"), NA("Datorii/capitaluri sub 40%"), NA("Datorie netă/EBITDA sub 2"),
+                 NA("Dobânzi acoperite de 3 ori"), c("ROE peste 10% (proxy)", d["roe"], lambda v: v > 10, P(d["roe"])),
+                 c("Profit în creștere (proxy)", d["ni3"], lambda v: v > 0, P(d["ni3"]))] if d["fin"] else
+                [c("Lichiditate curentă peste 1", d["cr"], lambda v: v > 1, X(d["cr"])),
+                 c("Datorii/capitaluri sub 40%", d["de"], lambda v: 0 <= v < 40, P(d["de"])),
+                 c("Datorii/capitaluri sub 100%", d["de"], lambda v: 0 <= v < 100, P(d["de"])),
+                 c("Datorie netă/EBITDA sub 2", d["ndEbitda"], lambda v: v < 2, X(d["ndEbitda"])),
+                 c("Dobânzi acoperite de peste 3 ori", d["cov"], lambda v: v > 3, X(d["cov"])),
+                 c("Flux de numerar liber pozitiv", d["fcfps"], lambda v: v > 0, fmt(d["fcfps"], 2))]),
+        "div": [c("Randament peste 2%", d["divY"], lambda v: v > 2, P(d["divY"])),
+                c("Randament peste 4%", d["divY"], lambda v: v > 4, P(d["divY"])),
+                c("Distribuire sub 75% din profit", d["payout"], lambda v: 0 < v < 75, P(d["payout"])),
+                c("Dividend acoperit de profit", d["payout"], lambda v: 0 < v < 100, P(d["payout"])),
+                c("Plătit cel puțin 10 ani la rând", d["streak"], lambda v: v >= 10, "–" if d["streak"] is None else f"{d['streak']} ani"),
+                c("Dividend în creștere pe 5 ani", d["divG5"], lambda v: v > 0, P(d["divG5"]))],
+    }
+    sc, total = {}, 0.0
+    for k, lst in C.items():
+        known = [x for x in lst if x[2] is not None]
+        passed = sum(1 for x in known if x[2])
+        s = passed * 6 / len(known) if len(known) >= 3 else float(passed)
+        sc[k] = dict(s=round(s, 2), known=len(known))
+        total += s
+    return dict(scores=sc, total=round(total, 1), checks=C, fv=rnd(fv, 4), disc=rnd(disc, 1), g1=g1,
+                pe=rnd(d["pe"], 2), pb=rnd(d["pb"], 2), roe=rnd(d["roe"], 1), divY=rnd(d["divY"], 2),
+                de=rnd(d["de"], 1), sector=d["sector"], fin=d["fin"], name=d["name"], currency=d["currency"])
+
+
+# ---------------------------------------------------------------- un simbol
+def scan_symbol(mk, tk, cfg, fund_cache):
+    ys = ysym(mk, tk)
+    h1 = FETCH(ys, "1y", "1h")
+    d1 = FETCH(ys, "5y", "1d")
+    m1 = FETCH(ys, "max", "1mo")
+    want = cfg.get("timeframes", TFS)
+    src = {"1H": h1, "4H": resample(h1, "4h"), "1D": d1, "1M": m1}
+    tf = {k: analyze_tf(src[k]) if k in want else None for k in TFS}
+    if all(v is None for v in tf.values()):
+        raise RuntimeError(f"Yahoo nu are date pentru {ys}")
+    base = d1 if d1 is not None and len(d1) else h1
+    price = num(base["Close"].iloc[-1])
+    chg = None
+    if d1 is not None and len(d1) >= 2:
+        chg = (num(d1["Close"].iloc[-1]) / num(d1["Close"].iloc[-2]) - 1) * 100
+    spark = [rnd(x, 4) for x in (d1["Close"].iloc[-90:] if d1 is not None else [])]
+    fund = None
+    if mk != "cr" and cfg.get("fundamentals", True):
+        key = f"{mk}-{tk}"
+        cached = fund_cache.get(key)
+        fresh = cached and (time.time() - cached.get("ts", 0)) < 20 * 3600
+        if fresh:
+            raw = cached["raw"]
+        else:
+            raw = fundamentals(mk, tk, price)
+            fund_cache[key] = dict(ts=time.time(), raw=raw)
+        fund = score(raw, mk, price)
+    return dict(tf=tf, price=rnd(price, 6), chg1d=rnd(chg, 2), spark=spark, fund=fund)
+
+
+def price_hits(it, price, cur):
+    hits = []
+    b, a = num(it.get("below")), num(it.get("above"))
+    if price is None:
+        return hits
+    if b is not None and price < b:
+        hits.append(dict(id=f"below:{b}", text=f"Alertă cumpărare: preț {fmt(price)} {cur} sub pragul tău {fmt(b)}"))
+    if a is not None and price > a:
+        hits.append(dict(id=f"above:{a}", text=f"Alertă vânzare: preț {fmt(price)} {cur} peste pragul tău {fmt(a)}"))
+    return hits
+
+
+# ---------------------------------------------------------------- email
+def send_mail(subject, body):
+    user, pw = os.environ.get("GMAIL_USER"), os.environ.get("GMAIL_APP_PASSWORD")
+    to = os.environ.get("ALERT_TO") or user
+    if not (user and pw):
+        print("Email neconfigurat (lipsesc GMAIL_USER / GMAIL_APP_PASSWORD). Mesajul ar fi fost:\n" + subject + "\n" + body)
+        return False
+    msg = MIMEText(body, "plain", "utf-8")
+    msg["Subject"], msg["From"], msg["To"] = subject, formataddr(("Radar", user)), to
+    with smtplib.SMTP_SSL("smtp.gmail.com", 465, context=ssl.create_default_context(), timeout=30) as s:
+        s.login(user, pw)
+        s.sendmail(user, [to], msg.as_string())
+    print(f"Email trimis către {to}")
+    return True
+
+
+# ---------------------------------------------------------------- program
+def items_from(cfg):
+    out = []
+    for mk, field in (("ro", "bvb"), ("us", "sua"), ("cr", "crypto")):
+        for x in cfg.get(field, []) or []:
+            it = {"tk": x} if isinstance(x, str) else dict(x)
+            it["tk"] = str(it.get("tk", "")).strip().upper()
+            if it["tk"]:
+                out.append((mk, it))
+    return out
+
+
+def main():
+    cfg = load_json(CFG_P, {})
+    state = load_json(STATE_P, {})
+    first = not state.get("init")
+    sigs, hitst, fund_cache = state.setdefault("sig", {}), state.setdefault("hits", {}), state.setdefault("fund", {})
+    log = state.setdefault("log", [])
+    stamp = datetime.now(TZ)
+    items = items_from(cfg)
+    names = {}
+    if cfg.get("crypto_top5", True):
+        try:
+            for c in TOP(5):
+                names[f"cr-{c['tk']}"] = c["name"]
+                if not any(mk == "cr" and it["tk"] == c["tk"] for mk, it in items):
+                    items.append(("cr", {"tk": c["tk"], "top": True}))
+        except Exception as e:
+            print(f"CoinGecko indisponibil: {e}")
+    on = set(cfg.get("email_on", ["buy", "sell"]))
+    out, news, errors = [], [], []
+    for mk, it in items:
+        tk, key = it["tk"], f"{mk}-{it['tk']}"
+        print(f"→ {key}")
+        try:
+            r = scan_symbol(mk, tk, cfg, fund_cache)
+        except Exception as e:
+            traceback.print_exc()
+            errors.append(dict(key=key, tk=tk, mk=mk, err=str(e)[:200]))
+            continue
+        fund = r["fund"] or {}
+        cur = fund.get("currency") or MK[mk]["cur"]
+        name = names.get(key) or fund.get("name") or tk
+        hits = price_hits(it, r["price"], cur)
+        prev, prevh = sigs.get(key, {}), set(hitst.get(key, []))
+        entry_news = []
+        for k in TFS:
+            d = r["tf"].get(k)
+            s = d and d["sig"]
+            if s in on and prev.get(k) != s:
+                entry_news.append(dict(kind="tf", tf=k, sig=s, why=reason(d)))
+        for h in hits:
+            if h["id"] not in prevh:
+                entry_news.append(dict(kind="price", text=h["text"]))
+        sigs[key] = {k: (r["tf"][k] or {}).get("sig") for k in TFS}
+        hitst[key] = [h["id"] for h in hits]
+        big = [(r["tf"].get(k) or {}).get("tr") for k in ("1D", "1M")]
+        big = [x for x in big if x is not None]
+        big_tr = 1 if big and all(x == 1 for x in big) else -1 if big and all(x == -1 for x in big) else 0
+        if entry_news:
+            news.append(dict(key=key, tk=tk, mk=mk, name=name, price=r["price"], cur=cur, items=entry_news, big=big_tr))
+            for n in entry_news:
+                log.insert(0, dict(t=stamp.isoformat(timespec="minutes"), key=key, tk=tk, mk=mk,
+                                   tf=n.get("tf"), sig=n.get("sig"), text=n.get("text") or n.get("why")))
+        out.append(dict(key=key, mk=mk, tk=tk, name=name, cur=cur, price=r["price"], chg1d=r["chg1d"],
+                        spark=r["spark"], tf=r["tf"], fund=r["fund"], top=bool(it.get("top")),
+                        alerts={k: it[k] for k in ("below", "above") if k in it}, hits=[h["text"] for h in hits]))
+    del log[300:]
+    data = dict(generated=stamp.isoformat(timespec="minutes"), items=out, errors=errors, log=log[:150],
+                repo=os.environ.get("GITHUB_REPOSITORY"))
+    save_json(OUT_P, data)
+
+    app = os.environ.get("APP_URL", "")
+    if first:
+        lines = [f"Radar a pornit și urmărește {len(out)} simboluri. De acum primești email doar la semnale noi.", ""]
+        for x in out:
+            st = ", ".join(f"{TFN[k]}: {SIGN.get((x['tf'].get(k) or {}).get('sig'), '–')}" for k in TFS)
+            lines.append(f"{x['tk']} ({MK[x['mk']]['label']}) {fmt(x['price'])} {x['cur']} — {st}")
+        if errors:
+            lines += ["", "Fără date pentru: " + ", ".join(e["tk"] for e in errors)]
+        lines += ["", app]
+        send_mail("Radar a pornit", "\n".join(lines))
+    elif news:
+        lines = [f"Semnale noi, {stamp.strftime('%d.%m.%Y %H:%M')}", ""]
+        for n in news:
+            lines.append(f"{n['tk']} ({MK[n['mk']]['label']}) — {n['name']} · preț {fmt(n['price'])} {n['cur']}")
+            for i in n["items"]:
+                if i["kind"] == "tf":
+                    lines.append(f"  {TFN[i['tf']]}: {SIGN[i['sig']]} — {i['why']}")
+                    if i["tf"] in ("1H", "4H") and ((i["sig"] == "buy" and n["big"] == -1) or (i["sig"] == "sell" and n["big"] == 1)):
+                        lines.append("    atenție: contra trendului pe zi și lună")
+                else:
+                    lines.append(f"  {i['text']}")
+            lines.append("")
+        lines += ["Semnalele aplică regulile tale pe lumânări Yahoo Finance. Nu sunt recomandări.", app]
+        subj = "Radar: " + ", ".join(f"{n['tk']}" for n in news[:6]) + (" și altele" if len(news) > 6 else "")
+        send_mail(subj, "\n".join(lines))
+    else:
+        print("Nimic nou.")
+    state["init"] = True
+    state["last_run"] = stamp.isoformat(timespec="minutes")
+    save_json(STATE_P, state)
+    print(f"Gata: {len(out)} simboluri, {len(news)} cu semnale noi, {len(errors)} erori.")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
