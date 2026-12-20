@@ -471,6 +471,10 @@ def score(d, mk, price):
     base = fcf if use_fcf else eps
     fv = dcf(base, g1, m["r"], m["gt"])
     disc = (fv - price) / fv * 100 if fv and price else None
+    # DCF-ul nu are sens când rezultatul e la ani-lumină de preț (IPO recent, companie ciclică,
+    # profit de vârf): atunci nu-l punem la socoteală și îl marcăm „nesigur”.
+    dcf_ok = bool(fv and price and 0.4 <= price / fv <= 2.5)
+    disc_s = disc if dcf_ok else None
     peg = d["pe"] / growth if d["pe"] and d["pe"] > 0 and growth and growth > 0 else None
     up = (d["target"] / price - 1) * 100 if d["target"] and price else None
     margin_now = d.get("mNow") if d.get("mNow") is not None else d["margin"]
@@ -482,8 +486,8 @@ def score(d, mk, price):
     X = lambda v: "–" if v is None else fmt(v, 2) + "x"
     NA = lambda t: [t, "n/a la financiare", None]
     C = {
-        "val": [c("Preț sub valoarea justă DCF", disc, lambda v: v > 0, P(disc)),
-                c("Discount de peste 20%", disc, lambda v: v > 20, P(disc)),
+        "val": [c("Preț sub valoarea justă DCF", disc_s, lambda v: v > 0, P(disc) if dcf_ok else "nesigur"),
+                c("Discount de peste 20%", disc_s, lambda v: v > 20, P(disc) if dcf_ok else "nesigur"),
                 c("P/E sub 15", d["pe"], lambda v: 0 < v < 15, fmt(d["pe"], 1)),
                 c("P/B sub 1,5", d["pb"], lambda v: 0 < v < 1.5, fmt(d["pb"], 2)),
                 c("PEG sub 1", peg, lambda v: v < 1, fmt(peg, 2)),
@@ -524,7 +528,7 @@ def score(d, mk, price):
         s = passed * 6 / len(known) if len(known) >= 3 else float(passed)
         sc[k] = dict(s=round(s, 2), known=len(known))
         total += s
-    return dict(scores=sc, total=round(total, 1), checks=C, fv=rnd(fv, 4), disc=rnd(disc, 1), g1=g1,
+    return dict(scores=sc, total=round(total, 1), checks=C, fv=rnd(fv, 4), disc=rnd(disc, 1), dcf_ok=dcf_ok, g1=g1,
                 pe=rnd(d["pe"], 2), pb=rnd(d["pb"], 2), roe=rnd(d["roe"], 1), divY=rnd(d["divY"], 2),
                 de=rnd(d["de"], 1), sector=d["sector"], fin=d["fin"], name=d["name"], currency=d["currency"])
 
@@ -564,7 +568,8 @@ def scan_symbol(mk, tk, cfg, fund_cache):
             raw = fundamentals(mk, tk, price)
             fund_cache[key] = dict(ts=time.time(), raw=raw)
         fund = score(raw, mk, price)
-    return dict(tf=tf, price=rnd(price, 6), chg1d=rnd(chg, 2), spark=spark, fund=fund, source=source)
+    hist = h1["Close"] if h1 is not None and len(h1) else (d1["Close"] if d1 is not None else None)
+    return dict(tf=tf, price=rnd(price, 6), chg1d=rnd(chg, 2), spark=spark, fund=fund, source=source, hist=hist)
 
 
 def price_hits(it, price, cur):
@@ -659,7 +664,21 @@ def main():
             news.append(dict(key=key, tk=tk, mk=mk, name=name, price=r["price"], cur=cur, items=entry_news, big=big_tr))
             for n in entry_news:
                 log.insert(0, dict(t=stamp.isoformat(timespec="minutes"), key=key, tk=tk, mk=mk,
-                                   tf=n.get("tf"), sig=n.get("sig"), text=n.get("text") or n.get("why")))
+                                   tf=n.get("tf"), sig=n.get("sig"), text=n.get("text") or n.get("why"),
+                                   p=r["price"], lv=[rnd(x, 6) for x in n["lv"]] if n.get("lv") else None))
+        # semnalele vechi, salvate înainte să reținem prețul: îl luăm din istoricul orar
+        h = r.get("hist")
+        if h is not None and len(h):
+            for e in log:
+                if e.get("key") == key and e.get("p") is None and e.get("sig"):
+                    try:
+                        ts = pd.Timestamp(e["t"])
+                        idx = h.index.tz_convert(ts.tzinfo) if h.index.tz is not None else h.index
+                        sub = h[idx <= ts]
+                        if len(sub):
+                            e["p"] = rnd(float(sub.iloc[-1]), 6)
+                    except Exception:
+                        pass
         out.append(dict(key=key, mk=mk, tk=tk, name=name, cur=cur, price=r["price"], chg1d=r["chg1d"],
                         spark=r["spark"], tf=r["tf"], fund=r["fund"], top=bool(it.get("top")), source=r["source"],
                         alerts={k: it[k] for k in ("below", "above") if k in it}, hits=[h["text"] for h in hits]))
