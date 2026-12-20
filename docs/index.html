@@ -176,13 +176,26 @@ function divg(b,r,lb=5,fresh=8){const n=r.length,pl=[],ph=[];for(let i=lb;i<n-lb
  let bu=null,be=null;if(pl.length>1){const a=pl.at(-2),c=pl.at(-1);if(b[c].l<b[a].l&&r[c]>r[a]&&c+lb>=n-1-fresh)bu=c}
  if(ph.length>1){const a=ph.at(-2),c=ph.at(-1);if(b[c].h>b[a].h&&r[c]<r[a]&&c+lb>=n-1-fresh)be=c}
  return bu!=null&&(be==null||bu>be)?'bullish':be!=null?'bearish':'none'}
+/* indicatori ascunși: ADX/DI, ATR, volum relativ (aceleași reguli ca robotul) */
+function dmi(b,n=14){const N=b.length,tr=new Array(N).fill(NaN),pd=new Array(N).fill(NaN),md=new Array(N).fill(NaN);
+ for(let i=1;i<N;i++){const h=b[i].h,l=b[i].l,pc=b[i-1].c,up=h-b[i-1].h,dn=b[i-1].l-l;tr[i]=Math.max(h-l,Math.abs(h-pc),Math.abs(l-pc));pd[i]=up>dn&&up>0?up:0;md[i]=dn>up&&dn>0?dn:0}
+ const at=rmaA(tr,n),sp=rmaA(pd,n),sm=rmaA(md,n),pdi=sp.map((v,i)=>100*v/at[i]),mdi=sm.map((v,i)=>100*v/at[i]),dx=pdi.map((v,i)=>100*Math.abs(v-mdi[i])/(v+mdi[i])),adx=rmaA(dx,n);
+ const z=a=>{const v=a.at(-1);return v==null||isNaN(v)?null:v};return{adx:z(adx),pdi:z(pdi),mdi:z(mdi),atr:z(at)}}
+function volR(b,n=20){if(b.length<n+2||b.at(-2).v==null)return null;const base=b.slice(-n-2,-2).map(x=>x.v||0);if(base.filter(v=>v>0).length<n/2)return null;const m=base.reduce((a,v)=>a+v,0)/n;return m?b.at(-2).v/m:null}
+const HIGHER={'1H':['4H','1D'],'4H':['1D'],'1D':['1M'],'1M':[]},TFW={'1H':'1 oră','4H':'4 ore','1D':'zi','1M':'lună'};
+function filt(tf){const o={};for(const k of TFS){const d=tf[k];if(!d||!('raw' in d)){o[k]=d;continue}const e={...d,sig:d.raw,blk:null};o[k]=e;
+  if(e.raw!=='buy'&&e.raw!=='sell')continue;const s=e.raw==='buy'?1:-1;let why=null;
+  for(const h of HIGHER[k])if(tf[h]?.tr===-s){why='contra trendului pe '+TFW[h];break}
+  if(!why&&e.adx!=null&&e.adx>=25&&e.pdi!=null&&((s===1&&e.mdi>e.pdi)||(s===-1&&e.pdi>e.mdi)))why='trend puternic contra';
+  if(!why&&e.vr!=null&&e.vr<0.7&&Math.abs(e.score||0)<3)why='volum slab';
+  if(why){e.sig='neutral';e.blk=why}}return o}
 function analyze(b){if(!b||b.length<30)return null;const c=b.map(x=>x.c),r=rsiA(c),L=a=>a?+a.at(-1).toFixed(6):null;
  const d={close:c.at(-1),ema50:c.length>=50?L(emaA(c,50)):null,ema100:c.length>=100?L(emaA(c,100)):null,ema200:c.length>=200?L(emaA(c,200)):null,rsi:isNaN(r.at(-1))?null:+r.at(-1).toFixed(2),div:divg(b,r),bars:b.length,t:b.at(-1).t};
  const tr=d.ema50==null||d.ema200==null?null:d.close>d.ema200&&d.ema50>d.ema200?1:d.close<d.ema200&&d.ema50<d.ema200?-1:0;
  const rs=d.rsi==null?null:d.rsi<30||(d.rsi<40&&tr===1)?1:d.rsi>70||(d.rsi>60&&tr===-1)?-1:0;
  const dv=d.div==='bullish'?1:d.div==='bearish'?-1:0;
  if(tr==null&&rs==null)return{...d,tr,rs,dv,score:null,sig:null};
- const s=(tr||0)+(rs||0)+dv;return{...d,tr,rs,dv,score:s,sig:s>=2?'buy':s<=-2?'sell':'neutral'}}
+ const s=(tr||0)+(rs||0)+dv,g=s>=2?'buy':s<=-2?'sell':'neutral',m=dmi(b);return{...d,...m,vr:volR(b),tr,rs,dv,score:s,sig:g,raw:g}}
 
 /* ---------- LIVE: stare per simbol ---------- */
 const LIVE={};  // key -> {bars:{1H:[...],...}, tf:{}, at, src}
@@ -190,7 +203,7 @@ function liveCalc(key){const L=LIVE[key];if(!L)return;for(const k of TFS)if(L.ba
 
 /* cripto: Binance, REST + websocket */
 const BN=['https://data-api.binance.vision','https://api.binance.com'],BIV={'1H':'1h','4H':'4h','1D':'1d','1M':'1M'};
-async function bnK(sym,iv){for(const h of BN){try{const r=await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${iv}&limit=1000`);if(r.ok)return(await r.json()).map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4]}))}catch{}}throw new Error('Binance indisponibil')}
+async function bnK(sym,iv){for(const h of BN){try{const r=await fetch(`${h}/api/v3/klines?symbol=${sym}&interval=${iv}&limit=1000`);if(r.ok)return(await r.json()).map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}))}catch{}}throw new Error('Binance indisponibil')}
 let ws=null,crState='–',wsH=0;const WSH=['wss://data-stream.binance.vision','wss://stream.binance.com:9443'];
 async function crStart(){
  const cr=(D?.items||[]).filter(x=>x.mk==='cr');if(!cr.length)return;crState='se conectează…';renderLv();
@@ -203,7 +216,7 @@ function wsOpen(){
  let opened=false;ws=new WebSocket(WSH[wsH]+'/stream?streams='+st.join('/'));
  ws.onopen=()=>{opened=true;crState='live';renderLv()};
  ws.onclose=()=>{if(!opened)wsH=(wsH+1)%WSH.length;crState='oprit';renderLv();if(!document.hidden)setTimeout(()=>{if(!document.hidden&&(!ws||ws.readyState>1))wsOpen()},5000)};
- ws.onmessage=e=>{try{const m=JSON.parse(e.data),k=m.data.k,x=cr.find(i=>i.tk+'USDT'===m.data.s);if(!x)return;const tf=Object.keys(BIV).find(t=>BIV[t]===k.i),b=LIVE[x.key].bars[tf],bar={t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c};
+ ws.onmessage=e=>{try{const m=JSON.parse(e.data),k=m.data.k,x=cr.find(i=>i.tk+'USDT'===m.data.s);if(!x)return;const tf=Object.keys(BIV).find(t=>BIV[t]===k.i),b=LIVE[x.key].bars[tf],bar={t:k.t,o:+k.o,h:+k.h,l:+k.l,c:+k.c,v:+k.v};
   if(b.at(-1).t===bar.t)b[b.length-1]=bar;else if(bar.t>b.at(-1).t){b.push(bar);if(b.length>1000)b.shift()}dirty.add(x.key)}catch{}}}
 const dirty=new Set();setInterval(()=>{if(!dirty.size||document.hidden)return;for(const k of dirty)liveCalc(k);dirty.clear();render(true)},2000);
 
@@ -218,7 +231,7 @@ async function tdReq(sym,iv,size){
   tdMsg=`aștept limita de 8 cereri/minut…`;renderLv();await new Promise(r=>setTimeout(r,61000-(now-u.ts[0])+300))}
  const r=await fetch(`${TD}?symbol=${encodeURIComponent(sym)}&interval=${iv}&outputsize=${size}&apikey=${encodeURIComponent(tdKey)}`);const j=await r.json();
  if(j.status==='error'||!j.values)throw new Error(j.message||'Twelve Data: eroare');
- return j.values.map(v=>({t:Date.parse(v.datetime.replace(' ','T')),o:+v.open,h:+v.high,l:+v.low,c:+v.close})).reverse()}
+ return j.values.map(v=>({t:Date.parse(v.datetime.replace(' ','T')),o:+v.open,h:+v.high,l:+v.low,c:+v.close,v:v.volume==null?null:+v.volume})).reverse()}
 async function tdLoad(x){
  const L=LIVE[x.key]||(LIVE[x.key]={bars:{},tf:{},src:'Twelve Data'});
  for(const k of Object.keys(TIV))L.bars[k]=await tdReq(x.tk,...TIV[k]);
@@ -237,7 +250,7 @@ setInterval(()=>{if(document.hidden||!tdKey)return;const now=Date.now();for(cons
 function V(x){const L=LIVE[x.key],rob={tf:x.tf,price:x.price,chg:x.chg1d,src:'robot',at:D?.generated?Date.parse(D.generated):null};
  if(!L||!L.tf||!Object.keys(L.tf).length)return rob;
  const robotAt=rob.at||0;if(x.mk==='us'&&L.at<robotAt)return rob;
- const tf={...x.tf};for(const k of TFS)if(L.tf[k])tf[k]=L.tf[k];
+ const tf0={...x.tf};for(const k of TFS)if(L.tf[k])tf0[k]=L.tf[k];const tf=filt(tf0);
  const d1=L.bars?.['1D'],price=(L.tf['1H']||L.tf['1D'])?.close??x.price;
  let chg=x.chg1d;if(d1&&d1.length>1)chg=(d1.at(-1).c/d1.at(-2).c-1)*100;else if(L.day)chg=(L.day[1]/L.day[0]-1)*100;
  return{tf,price,chg,src:L.src,at:L.at,live:x.mk==='cr'?crState==='live':Date.now()-L.at<600000}}

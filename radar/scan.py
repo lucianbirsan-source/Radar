@@ -261,11 +261,44 @@ def signal(d):
     return dict(tr=tr, rs=rs, dv=dv, score=s, sig="buy" if s >= 2 else "sell" if s <= -2 else "neutral")
 
 
+def adx_atr(df, n=14):
+    """ADX, +DI, -DI și ATR, toate cu media Wilder (ca în TradingView)."""
+    h, l, c = df["High"].values.astype(float), df["Low"].values.astype(float), df["Close"].values.astype(float)
+    pc = np.r_[np.nan, c[:-1]]
+    tr = np.nanmax(np.vstack([h - l, np.abs(h - pc), np.abs(l - pc)]), axis=0)
+    tr[0] = np.nan
+    up, dn = np.r_[np.nan, np.diff(h)], np.r_[np.nan, -np.diff(l)]
+    pdm = np.where((up > dn) & (up > 0), up, 0.0)
+    mdm = np.where((dn > up) & (dn > 0), dn, 0.0)
+    pdm[0] = mdm[0] = np.nan
+    atr = rma(tr, n)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        pdi = 100 * rma(pdm, n) / atr
+        mdi = 100 * rma(mdm, n) / atr
+        dx = 100 * np.abs(pdi - mdi) / (pdi + mdi)
+    adx = rma(dx, n)
+    last = lambda a: None if np.isnan(a[-1]) else float(a[-1])
+    return last(adx), last(pdi), last(mdi), last(atr)
+
+
+def vol_ratio(df, n=20):
+    """Volumul ultimei lumânări ÎNCHISE față de media celor n dinainte (lumânarea curentă e incompletă)."""
+    if "Volume" not in df or len(df) < n + 2:
+        return None
+    v = df["Volume"].values.astype(float)
+    base = v[-n - 2:-2]
+    m = np.nanmean(base) if len(base) else np.nan
+    if not m or np.isnan(m) or np.isnan(v[-2]) or np.count_nonzero(base) < n // 2:
+        return None
+    return float(v[-2] / m)
+
+
 def analyze_tf(df):
     if df is None or len(df) < 30:
         return None
     c = df["Close"]
     r = rsi(c)
+    adx, pdi, mdi, atr = adx_atr(df)
     d = dict(
         close=rnd(c.iloc[-1], 6),
         ema50=rnd(ema(c, 50).iloc[-1], 6) if len(c) >= 50 else None,
@@ -273,11 +306,58 @@ def analyze_tf(df):
         ema200=rnd(ema(c, 200).iloc[-1], 6) if len(c) >= 200 else None,
         rsi=rnd(r.iloc[-1], 2),
         div=divergence(df, r),
+        adx=rnd(adx, 1), pdi=rnd(pdi, 1), mdi=rnd(mdi, 1), atr=rnd(atr, 6), vr=rnd(vol_ratio(df), 2),
         bars=int(len(df)),
         t=df.index[-1].isoformat(),
     )
     d.update(signal(d))
+    d["raw"] = d["sig"]
     return d
+
+
+# ---------------------------------------------------------------- filtre ascunse
+HIGHER = {"1H": ["4H", "1D"], "4H": ["1D"], "1D": ["1M"], "1M": []}
+ADX_MIN, VOL_MIN = 25, 0.7
+
+
+def apply_filters(tf):
+    """Semnalul brut trece doar dacă:
+    1) niciun interval mai mare nu are trend contra (1H se uită la 4H și zi, 4H la zi, ziua la lună);
+    2) nu există trend puternic contra (ADX >= 25 cu DI-ul opus);
+    3) volumul lumânării închise nu e slab (sub 70% din medie), cu excepția semnalelor foarte puternice (scor 3)."""
+    for k in TFS:
+        d = tf.get(k)
+        if not d or "raw" not in d:
+            continue
+        d["sig"], d["blk"] = d["raw"], None
+        if d["raw"] not in ("buy", "sell"):
+            continue
+        s = 1 if d["raw"] == "buy" else -1
+        why = None
+        for h in HIGHER[k]:
+            if (tf.get(h) or {}).get("tr") == -s:
+                why = f"contra trendului pe {TFN[h]}"
+                break
+        if not why and d.get("adx") is not None and d["adx"] >= ADX_MIN and d.get("pdi") is not None:
+            if (s == 1 and d["mdi"] > d["pdi"]) or (s == -1 and d["pdi"] > d["mdi"]):
+                why = f"trend puternic contra (ADX {fmt(d['adx'], 0)})"
+        if not why and d.get("vr") is not None and d["vr"] < VOL_MIN and abs(d.get("score") or 0) < 3:
+            why = f"volum slab ({fmt(d['vr'] * 100, 0)}% din medie)"
+        if why:
+            d["sig"], d["blk"] = "neutral", why
+    return tf
+
+
+def levels(d):
+    """Stop și țintă din ATR: stop la 1,5 × ATR, țintă la 3 × ATR (risc/câștig 1:2)."""
+    if not d or not d.get("atr") or d.get("close") is None:
+        return None
+    c, a = d["close"], d["atr"]
+    if d["sig"] == "buy":
+        return c - 1.5 * a, c + 3 * a
+    if d["sig"] == "sell":
+        return c + 1.5 * a, c - 3 * a
+    return None
 
 
 def reason(d):
@@ -292,6 +372,10 @@ def reason(d):
         p.append(f"RSI {fmt(d['rsi'], 1)}")
     if d["div"] in ("bullish", "bearish"):
         p.append(f"divergență {d['div']}")
+    if d.get("adx") is not None:
+        p.append(f"ADX {fmt(d['adx'], 0)}")
+    if d.get("vr") is not None:
+        p.append(f"volum {fmt(d['vr'] * 100, 0)}% din medie")
     return ", ".join(p)
 
 
@@ -460,7 +544,7 @@ def scan_symbol(mk, tk, cfg, fund_cache):
         d1 = clean_jumps(FETCH(ys, "5y", "1d"))
         m1 = clean_jumps(FETCH(ys, "max", "1mo"))
         src = {"1H": h1, "4H": resample(h1, "4h"), "1D": d1, "1M": m1}
-    tf = {k: analyze_tf(src[k]) if k in want else None for k in TFS}
+    tf = apply_filters({k: analyze_tf(src[k]) if k in want else None for k in TFS})
     if all(v is None for v in tf.values()):
         raise RuntimeError(f"Yahoo nu are date pentru {ys}")
     base = d1 if d1 is not None and len(d1) else h1
@@ -561,7 +645,8 @@ def main():
             d = r["tf"].get(k)
             s = d and d["sig"]
             if s in on and prev.get(k) != s:
-                entry_news.append(dict(kind="tf", tf=k, sig=s, why=reason(d)))
+                lv = levels(d)
+                entry_news.append(dict(kind="tf", tf=k, sig=s, why=reason(d), lv=lv))
         for h in hits:
             if h["id"] not in prevh:
                 entry_news.append(dict(kind="price", text=h["text"]))
@@ -600,12 +685,14 @@ def main():
             for i in n["items"]:
                 if i["kind"] == "tf":
                     lines.append(f"  {TFN[i['tf']]}: {SIGN[i['sig']]} — {i['why']}")
-                    if i["tf"] in ("1H", "4H") and ((i["sig"] == "buy" and n["big"] == -1) or (i["sig"] == "sell" and n["big"] == 1)):
-                        lines.append("    atenție: contra trendului pe zi și lună")
+                    if i.get("lv"):
+                        st, tg = i["lv"]
+                        lines.append(f"    stop orientativ {fmt(st)} · țintă {fmt(tg)} (1,5 și 3 × ATR)")
                 else:
                     lines.append(f"  {i['text']}")
             lines.append("")
-        lines += ["Semnalele aplică regulile tale pe lumânări Yahoo Finance (acțiuni) și Binance (cripto). Nu sunt recomandări.", app]
+        lines += ["Semnalele trec prin filtre: confirmare pe intervalul mai mare, ADX și volum.",
+                  "Semnalele aplică regulile tale pe lumânări Yahoo Finance (acțiuni) și Binance (cripto). Nu sunt recomandări.", app]
         subj = "Radar: " + ", ".join(f"{n['tk']}" for n in news[:6]) + (" și altele" if len(news) > 6 else "")
         send_mail(subj, "\n".join(lines))
     else:
